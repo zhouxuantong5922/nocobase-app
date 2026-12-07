@@ -146,3 +146,14 @@ Assign application business roles to explicitly identified users through the pre
 Run `pnpm exec vitest run tests/server/authorization-assignment-safety.test.ts` after permission initialization changes and before delivery. It boots the real application on an isolated database and inspects initialized wildcard assignments and the inherited member role. Keep this test in generated applications. An intentional global default requires explicit user authorization, a working administration surface and corresponding acceptance tests before deliberately updating the expected baseline; do not delete, skip or loosen the guard to make tests pass. Test an ordinary user with only the configured role: inspect all effective grant sources and verify both hidden buttons and rejected direct API calls.
 
 For notification business, follow [notifications](.agents/rules/notification-templates.md): the plugins own the inbox and notification pages, and business code sends with `notify()`.
+
+## 统一平台工程约束（铁人五层架构）
+
+开始任何业务功能的设计或编码前，必须先阅读 [docs/architecture.md](docs/architecture.md)，并严格遵守以下红线：
+
+1. **Spec 先行与人工确认**：任何新功能必须先依据 [docs/specs/_template.md](docs/specs/_template.md) 生成 `docs/specs/<domain>-<feature>.md`，经人工确认后才允许开始编码，不得跳过 Spec 直接写业务代码。
+2. **模块分域与前缀隔离**：业务代码按域归入 `client/pages/<domain>/`、`server/routes/<domain>/`、`server/providers/<domain>/`；所有自定义表名必须使用所属域前缀（`core_` / `portal_` / `cockpit_` / `flow_` / `dq_` / `sales_` / `proc_` / `eng_` / `dh_` / `fde_` / `sync_`），严禁占用系统保留前缀（`ag_*`、`kb_*`、`mail_*`、`notification_*`、`schedule_*`、`authorization*`、`apiKey*`、`user*`）或重复自建用户、权限、文件存储表。
+3. **用友 YS 零二开与写回防环链**：YS 结构化数据仅通过 PG16 只读镜像读取；任何写回用友 YS 的操作必须通过 `flow_` 人工审核防环链节点与审计日志，严禁未经审核自动写回。
+4. **身份源与多角色数据隔离**：全员身份依托企业协同 IM（企业微信 / 钉钉 / 飞书）与 `genericOAuth` 统一账号，驾驶舱及业务查询接口必须按当前登录人的部门/团队权限强制过滤，禁止信任前端传入的 `teamId` 或 `scope` 参数越权查询。
+5. **数据密级与内网安全**：红/黄级密级知识与文档严格限于内网（WeKnora / NAS / 本地 Ollama），严禁将红级密级数据发送到公网外部大模型接口。
+6. **交付门禁与文档同步**：每个功能完成编码后，必须运行并全部通过 `pnpm nocobase db apply`、`pnpm nocobase locales check` 与 `pnpm check`（含 `tests/server/authorization-assignment-safety.test.ts`）；验收合并后需同步更新 `docs/architecture.md` 第 5 节的模块状态清单。

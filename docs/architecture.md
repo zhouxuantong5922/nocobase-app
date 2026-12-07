@@ -12,11 +12,11 @@
 
 | 架构层级 | 外部系统 / 基础设施（NocoBase 对接，不重写） | NocoBase 统一平台自身负责（源码建设） |
 | :--- | :--- | :--- |
-| **L5 用户入口** | 协同主入口（工作台卡片/审批/移动）、Casdoor SSO 单点免密 | **企业统一门户 Web & 五大角色工作台**（领导层、工程研发、采购部、项目交付、营销/商务部） |
+| **L5 用户入口** | **企业协同 IM（企业微信 / 钉钉 / 飞书）** 统一工作台入口、扫码/免登直达 | **企业统一门户 Web & 五大角色工作台**（领导层、工程研发、采购部、项目交付、营销/商务部） |
 | **L4 平台应用** | **用友 YonSuite (YS)** 原生应用（标准进销存/业财一体/并表，**严守产品零二开**） | **AI 统一业务平台（1+N 工程固化）**：经营驾驶舱、跨系统自动流、数据质检工具、交付与扩展流、销售/采购/工程扩展业务 |
 | **L3 AI 赋能** | **个人 AI 域**（WorkBuddy/豆包/DeepSeek 等，走连接器，严禁密级数据） | **企业 AI 域**（四大数字员工：销/采/工/交付 + 人审防环链）、**奇点 FDE 演进中枢**（痛点申报→Demo→技能反哺→固化） |
 | **L2 数据计算** | **PG16 15 分钟只读镜像**（YS 唯一账套源）、**NAS 七大目录**、**WeKnora 密级知识引擎**、**Ollama 本地 GPU 推理** | 业务扩展表、指标快照表、只读连接器/MCP 网关适配、写回审批防环链中转表 |
-| **L1 基础设施** | 2×A4000 + 1×A6000 算力、87TB NAS、**LDAP + Casdoor SSO**、防泄密 VPN + Web DNAT | 接入 Casdoor SSO 登录认证、调用全量审计日志（`@nocobase/audit`）、执行数据红黄绿分级 |
+| **L1 基础设施** | 2×A4000 + 1×A6000 算力、87TB NAS、**企业协同 IM 组织与身份源**、防泄密 VPN + Web DNAT | 通过 Better Auth `genericOAuth` 对接企业 IM 免密登录、调用全量审计日志（`@nocobase/audit`）、执行数据红黄绿分级 |
 
 ---
 
@@ -63,7 +63,7 @@ docs/
 | **L4 工程与交付** | `eng_` | `eng_deliverables`、`eng_archive_checklists` | 方案/BOM、进度卡点、归档清单、电子签、无合同闭环 |
 | **L3 四大数字员工** | `dh_` | `dh_agents`、`dh_task_logs` | 销/采/工/交付四大数字员工运行与人审记录 |
 | **L3 奇点 FDE 中枢** | `fde_` | `fde_pain_points`、`fde_demo_baselines` | 痛点申报（≥5人或≥10分）、14–28 天 Demo 省时基线与固化台账 |
-| **L2 外部连接同步** | `sync_` | `sync_ys_watermarks`、`sync_weknora_refs` | YS PG16 镜像增量水位、WeKnora 知识检索映射 |
+| **L2 外部连接同步** | `sync_` | `sync_ys_watermarks`、`sync_weknora_refs`、`sync_im_org_logs` | YS PG16 镜像水位、WeKnora 映射、**企业 IM 组织/离职同步流水** |
 
 > **系统保留前缀（业务严禁自建占用）**：`ag_*`（Agents/Runner）、`kb_*`（内置 Knowledge）、`mail_*`、`notification_*`、`schedule_*`、`authorization*`、`apiKey*`、`user*`、`account`、`session`、`verification`。
 
@@ -72,9 +72,10 @@ docs/
 ## 4. 公共表、外部连接与安全治理红线
 
 ### 4.1 平台公共表（严禁业务自建重复表）
-- **用户与认证（接入 L1 LDAP + Casdoor SSO）**：
-  - `user`、`account`、`session`、`verification`、`deviceCode`、`userInvitations`、`userPreferences`、`apikey` / `apiKeyRules`
-  - 统一通过 `user.id` 关联责任人、审批人、团队归属；后续接入 Casdoor OIDC/SSO 实现 135 人免密直达。
+- **用户与认证（以现有企业微信 / 钉钉 / 飞书为唯一主身份源，零自建 LDAP/Casdoor）**：
+  - 复用公共表：`user`、`account`、`session`、`verification`、`deviceCode`、`userInvitations`、`userPreferences`、`apikey` / `apiKeyRules`
+  - **接入方案**：在 `server/config/auth.ts` 与 `client/config/auth.ts` 通过 Better Auth 的 **`genericOAuth`** 插件对接企业 IM OAuth2/OIDC（直接复用 `account` 表 `providerId` + `accountId` 映射 `userId`，无需自建密码表）。
+  - **身份唯一性与入离职同步**：必须以企业 IM 不可变外部 ID（如 `unionId` / `userid`）作为 `accountId`，**严禁仅按邮箱自动合并账号**；员工在企业 IM 离职禁用后，自动触发 `UserAdministrationService.disable` + `revokeSessions` 吊销会话并同步部门归属至 `core_departments`。
 - **权限与数据范围（`@nocobase/app-plugin-authorization`）**：
   - `authorizationPermissionSets`（角色/权限集）、`authorizationPermissionSetAssignments`、`authorizationDefaultAccessRules`、`authorizationRestrictionRules`、`authorizationSharingRules`
   - **严格按 L5 五大角色及领导层区分数据范围**：领导层看全局；各团队领导（工程研发/采购/项目交付/营销商务）仅看本团队管辖数据，后端接口强制校验，严禁将业务权限挂载到 `authenticated:*` 或 `member`。
@@ -84,7 +85,7 @@ docs/
 
 ### 4.2 贯穿 L1–L5 的安全与工程治理红线（开发必查）
 1. **YS 唯一账套源与零二开**：YS 结构化数据统一读取 **PG16 15 分钟只读镜像**，绝不直改 YS 库；确需写回 YS 的操作必须经 **`flow_` 写回防环链 + 审批校验 + 人工审核**。
-2. **数据红黄绿分级**：每张业务表和接口需明确数据密级；**企业 AI 域（100% 限于企业内网，本地 Ollama 推理 + LDAP 强鉴权）与个人 AI 域（连接器仅限脱敏/非密数据）物理/逻辑隔离**。
+2. **数据红黄绿分级**：每张业务表和接口需明确数据密级；**企业 AI 域（100% 限于企业内网，本地 Ollama 推理 + 企业 IM 强鉴权）与个人 AI 域（连接器仅限脱敏/非密数据）物理/逻辑隔离**。
 3. **全量审计与留痕**：关键写回、审批、数据修改与 AI 连接器调用必须留存审计日志（复用 `@nocobase/audit`）。
 4. **工程治理闭环**：每个需求走 `Spec 审核 → 分支开发 → pnpm check 门禁 → ≥80 分验收 → 源码留存 → FDE 省时基线复盘`。
 
@@ -95,7 +96,7 @@ docs/
 ### 5.1 已就绪的平台底座与能力
 | 组件 / 插件 | 当前状态 | 对应五层角色 |
 | :--- | :--- | :--- |
-| 用户、认证与 API Key (`users`, `authentication`, `api-keys`) | 已就绪（待接 Casdoor SSO） | L1/L5 统一认证底座 |
+| 用户、认证与 API Key (`users`, `authentication`, `api-keys`) | 已就绪（待配置 `genericOAuth` 对接企业 IM） | L1/L5 统一认证底座 |
 | 权限中心 (`authorization`, `default-access`, `sharing`, `restriction`) | 已就绪 | 全栈 RBAC 与团队数据隔离 |
 | 文件、邮件、通知、定时调度 (`file`, `mail`, `notification`, `scheduler`) | 已就绪 | L4 消息、催办与定时快照基础 |
 | Agents 与 Runner (`@nocobase/app-plugin-agents`, `nocobase-runner`) | 已就绪（DeepSeek/Gemini/Antigravity/Claude） | L3 AI 开发与执行协同通道 |
@@ -113,4 +114,4 @@ docs/
 | 采购管理扩展 (`proc`) | `proc_` | 采购部 | 待建设 |
 | 工程研发与项目交付 (`eng`) | `eng_` | 工程研发、项目交付 | 待建设 |
 | 四大数字员工与奇点 FDE (`digital-human`) | `dh_` / `fde_` | 销/采/工/交付 + 全员申报 | 待建设 |
-| 外部底座桥接 (`sync`: YS PG16 / WeKnora / Ollama / Casdoor) | `sync_` | L1–L2 连接层 | 待建设 |
+| 外部底座桥接 (`sync`: YS PG16 / WeKnora / Ollama / 企业 IM 组织同步) | `sync_` | L1–L2 连接层 | 待建设 |
