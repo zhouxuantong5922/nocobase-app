@@ -47,7 +47,10 @@
 ### 2.3 外部底座依赖与防环链设计（适用时填写）
 - **结构化数据来源（YS PG16 镜像）**：只读查询哪几张镜像视图/表？更新延迟（15 分钟）是否满足场景？
 - **非结构化 / AI 引擎**：是否接入 `WeKnora` 知识检索或本地 `Ollama`？如何确保红/黄级数据**100% 不走公网外部大模型**？
-- **写回 YS 防环链机制（若涉及写回）**：写回前置条件、幂等键、`flow_` 人工审批节点与审计日志留存方式。
+- **写回 YS 四段式与防环链机制（若涉及写回）**：
+  - 明确四段式状态流转：`本地写 PG (flow_writeback_jobs)` → `人员审核 (禁止自审)` → `二次确认提交弹窗 (关键字段核对)` → `Adapter 正式提交 (Mock/Live)`；
+  - 注明全局幂等键 `idempotencyKey` 规则、Mock 环境失败模拟用例（`validation_error` / `timeout`）以及生产回拉防环链识别字段。
+- **环境开关与本地离线可用性**：说明该功能在开发离线模式（`YS_SYNC_MODE=mock`、`YS_WRITEBACK_MODE=mock`）下如何完全不依赖公司内网独立验证。
 - **迁移与种子**：`database/main/migrations/YYYYMMDDNNNN_<action>.ts`；唯一冲突捕获 `isUniqueConstraintViolation` 返回 `409 ALREADY_EXISTS`。
 
 ---

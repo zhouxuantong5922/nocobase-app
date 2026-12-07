@@ -56,7 +56,7 @@ docs/
 | :--- | :--- | :--- | :--- |
 | **核心主数据 / 门户** | `core_` / `portal_` | `core_departments`、`core_projects`、`portal_cards` | 跨模块主数据、L5 工作台卡片与快捷入口 |
 | **L4 经营驾驶舱** | `cockpit_` | `cockpit_metric_snapshots`、`cockpit_erp_sync_logs` | 董事长现金流/毛利快照、各团队领导 KPI 汇总 |
-| **L4 跨系统自动流** | `flow_` | `flow_writeback_approvals`、`flow_alert_tasks` | 销/采节点制单、异常催办、**写回 YS 人审防环链记录** |
+| **L4 跨系统自动流** | `flow_` | `flow_writeback_jobs`、`flow_writeback_mock_receipts`、`flow_alert_tasks` | 销/采节点制单、异常催办、**写回 YS 四段式状态机与本地模拟回执** |
 | **L4 数据质检工具** | `dq_` | `dq_check_rules`、`dq_check_issues` | 单据一致性体检规则、异常单据整改闭环 |
 | **L4 销售 / 商务** | `sales_` | `sales_quotes`、`sales_subsidiary_ledgers` | 自动报价单、营销辅助、子公司并表扩展台账 |
 | **L4 采购扩展** | `proc_` | `proc_bom_calcs`、`proc_bid_comparisons` | BOM 自动算量、集中议价与比单记录 |
@@ -115,3 +115,27 @@ docs/
 | 工程研发与项目交付 (`eng`) | `eng_` | 工程研发、项目交付 | 待建设 |
 | 四大数字员工与奇点 FDE (`digital-human`) | `dh_` / `fde_` | 销/采/工/交付 + 全员申报 | 待建设 |
 | 外部底座桥接 (`sync`: YS PG16 / WeKnora / Ollama / 企业 IM 组织同步) | `sync_` | L1–L2 连接层 | 待建设 |
+
+---
+
+## 6. 多环境切换、YS 同步与四段式写回规范
+
+### 6.1 物理环境与环境变量切换
+- 仓库只提交无密钥模板 `.env.example`；本地 WSL 开发环境与公司生产服务器各自维护 `.env` 与 `config.yml`（均已加入 `.gitignore`）。
+- 加载优先级遵循 `@nocobase/app-server` 原生规则：`process.env` ＞ `.env.local` ＞ `.env` ＞ `config.yml`。
+- **本地 WSL 离线开发保障**：开发机本地部署 PostgreSQL 16（主业务库 `ironman_dev` + 本地镜像库 `ys_mirror_dev`），移动/出差离线时可独立完成全部业务与模拟写回测试。
+- **公司内网开发快照同步**：开发机**禁止定时直连用友 YS OpenAPI**。在公司内网时，通过只读账号 `PROD_YS_READONLY_URL` 从生产 PG16 镜像库单向拉取近 N 天脱敏数据到本地 WSL `ys_mirror_dev`（0 次消耗 YS API 额度）。
+
+### 6.2 用友 YS 正向增量同步（仅生产开启）
+- **生产环境（`YS_SYNC_ENABLED=true`, `YS_SYNC_MODE=live`）**：每 15 分钟通过 `@nocobase/app-plugin-scheduler` 增量拉取（按 `sync_ys_watermarks` 水位线），受 `@nocobase/app-plugin-concurrency` 并发锁与 `YS_SYNC_QPS_LIMIT` 限流保护。
+- **开发环境（`YS_SYNC_ENABLED=false`）**：日常使用 `YS_SYNC_MODE=mock`（本地 PG 脱敏快照/测试数据）；仅在极少接口联调时切为 `manual` 手动单次触发，且代码层强限制 `NODE_ENV !== 'production'` 禁止自动高频轮询，单次最多拉取 `YS_SYNC_MAX_PAGES` 页。
+
+### 6.3 反向写回用友 YS 的「四段式闭环」
+所有需反向写回 YS 的单据/操作统一收口至 `flow_writeback_jobs` 状态机，开发与生产走完全相同的界面、审批、二次确认与幂等校验：
+
+1. **阶段 1 · 本地先落 PG（`draft` → `pending_review`）**：写回意图先存本地 PG（携带全局幂等键 `idempotencyKey`、目标接口、载荷快照与变更前后对比）。
+2. **阶段 2 · 人员审核（`pending_review` → `approved` / `rejected`）**：审核人核对后批准或驳回（记录 `reviewerId` 与意见，禁止提交人自己审自己）。
+3. **阶段 3 · 写回前二次确认（`approved` → `confirmed`）**：审核通过后不直接外发，操作人须在待提交界面核对最终单据明细与关键金额/数量并二次确认（接入 `useSubmission` 防重与并发锁）。
+4. **阶段 4 · 正式提交与防环链（`confirmed` → `submitting` → `synced` / `failed`）**：
+   - `YS_WRITEBACK_MODE=mock`（开发环境）：走 `MockWritebackAdapter`，不发外网请求，写入 `flow_writeback_mock_receipts` 并按 `YS_MOCK_OUTCOME`（`success` / `validation_error` / `timeout`）全真验证成功与失败重试。
+   - `YS_WRITEBACK_MODE=live`（生产环境）：调用用友 YS API，保存真实 `ysDocId` 与 `@nocobase/audit` 全量审计日志；后续正向 15 分钟同步命中 `idempotencyKey` / `ysDocId` 时自动识别为本系统写回，仅更新对账状态、绝不循环触发新流程。
