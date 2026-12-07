@@ -1,0 +1,116 @@
+# 铁人统一平台（ironman-di-platform）工程架构总览
+
+> 适用项目：当前练手验证项目 `my-app` → 正式统一平台 `ironman-di-platform`。
+> 架构基准：**铁人五层协同架构（L1 基础设施 → L2 数据与计算服务 → L3 AI 赋能中枢 → L4 统一平台与应用 → L5 用户使用入口）**，全员 135 人覆盖。
+> 工程模式：NocoBase 3 单体模块化架构（Code-as-Source），承接 **L4「AI 统一业务平台」+ L5「双入口统一协同触达与角色视图」**，严格保持 **用友 YS 产品零二开** 与 **企业密级数据 100% 不出内网**。
+
+---
+
+## 1. 五层全景定位与系统边界（先分清“谁归谁做”）
+
+在动工前，先明确 NocoBase 统一平台与现有外部底座的职责边界，**不重复造轮子，也不越界修改外部核心系统**：
+
+| 架构层级 | 外部系统 / 基础设施（NocoBase 对接，不重写） | NocoBase 统一平台自身负责（源码建设） |
+| :--- | :--- | :--- |
+| **L5 用户入口** | 协同主入口（工作台卡片/审批/移动）、Casdoor SSO 单点免密 | **企业统一门户 Web & 五大角色工作台**（领导层、工程研发、采购部、项目交付、营销/商务部） |
+| **L4 平台应用** | **用友 YonSuite (YS)** 原生应用（标准进销存/业财一体/并表，**严守产品零二开**） | **AI 统一业务平台（1+N 工程固化）**：经营驾驶舱、跨系统自动流、数据质检工具、交付与扩展流、销售/采购/工程扩展业务 |
+| **L3 AI 赋能** | **个人 AI 域**（WorkBuddy/豆包/DeepSeek 等，走连接器，严禁密级数据） | **企业 AI 域**（四大数字员工：销/采/工/交付 + 人审防环链）、**奇点 FDE 演进中枢**（痛点申报→Demo→技能反哺→固化） |
+| **L2 数据计算** | **PG16 15 分钟只读镜像**（YS 唯一账套源）、**NAS 七大目录**、**WeKnora 密级知识引擎**、**Ollama 本地 GPU 推理** | 业务扩展表、指标快照表、只读连接器/MCP 网关适配、写回审批防环链中转表 |
+| **L1 基础设施** | 2×A4000 + 1×A6000 算力、87TB NAS、**LDAP + Casdoor SSO**、防泄密 VPN + Web DNAT | 接入 Casdoor SSO 登录认证、调用全量审计日志（`@nocobase/audit`）、执行数据红黄绿分级 |
+
+---
+
+## 2. NocoBase 模块分域与目录结构
+
+业务模块按能力域直接组织在根工程（`client/`、`server/`、`database/`），仅在需要跨应用复用或独立封装时才拆到 `packages/*`：
+
+```text
+client/
+  pages/
+    portal/           # L5：企业统一门户与 5 类角色工作台入口
+    cockpit/          # L4：经营驾驶舱（董事长全景 + 团队领导分角色驾驶舱）
+    flow/             # L4：跨系统自动流、异常催办、写回 YS 人审防环链工作台
+    dq/               # L4：数据质检工具（单据一致性自动体检、异常闭环整改）
+    sales/            # L4 扩展：营销与商务（自动报价单、RCM 销售辅助、子公司台账）
+    procurement/      # L4 扩展：采购（BOM 自动算量、集中议价、比单）
+    engineering/      # L4 扩展：工程研发与交付（方案/BOM、归档清单、电子签、无合同营业闭环）
+    digital-human/    # L3/L4：四大数字员工编排（销/采/工/交付）与奇点 FDE 痛点/Demo 闭环
+server/
+  routes/<domain>/    # Hono API（auth.required + 显式鉴权 + apiValidator + describeRoute）
+  providers/<domain>/ # 业务逻辑、ERP PG16 只读访问、WeKnora/Ollama 适配
+database/
+  main/migrations/    # 数据库迁移（已合并后不可修改历史迁移）
+  main/seeds/         # 权限集、初始化配置种子
+docs/
+  architecture.md     # 本全景架构蓝图（每完成一个模块同步更新）
+  specs/              # 所有功能必须先出 Spec 并过审再编码
+```
+
+---
+
+## 3. 数据库表前缀约定（严格隔离）
+
+所有自定义集合与物理表名必须使用所属能力域前缀，**禁止占用 NocoBase 系统保留前缀**：
+
+| 所属层级 / 能力域 | 表前缀 | 典型表名示例 | 核心职责 |
+| :--- | :--- | :--- | :--- |
+| **核心主数据 / 门户** | `core_` / `portal_` | `core_departments`、`core_projects`、`portal_cards` | 跨模块主数据、L5 工作台卡片与快捷入口 |
+| **L4 经营驾驶舱** | `cockpit_` | `cockpit_metric_snapshots`、`cockpit_erp_sync_logs` | 董事长现金流/毛利快照、各团队领导 KPI 汇总 |
+| **L4 跨系统自动流** | `flow_` | `flow_writeback_approvals`、`flow_alert_tasks` | 销/采节点制单、异常催办、**写回 YS 人审防环链记录** |
+| **L4 数据质检工具** | `dq_` | `dq_check_rules`、`dq_check_issues` | 单据一致性体检规则、异常单据整改闭环 |
+| **L4 销售 / 商务** | `sales_` | `sales_quotes`、`sales_subsidiary_ledgers` | 自动报价单、营销辅助、子公司并表扩展台账 |
+| **L4 采购扩展** | `proc_` | `proc_bom_calcs`、`proc_bid_comparisons` | BOM 自动算量、集中议价与比单记录 |
+| **L4 工程与交付** | `eng_` | `eng_deliverables`、`eng_archive_checklists` | 方案/BOM、进度卡点、归档清单、电子签、无合同闭环 |
+| **L3 四大数字员工** | `dh_` | `dh_agents`、`dh_task_logs` | 销/采/工/交付四大数字员工运行与人审记录 |
+| **L3 奇点 FDE 中枢** | `fde_` | `fde_pain_points`、`fde_demo_baselines` | 痛点申报（≥5人或≥10分）、14–28 天 Demo 省时基线与固化台账 |
+| **L2 外部连接同步** | `sync_` | `sync_ys_watermarks`、`sync_weknora_refs` | YS PG16 镜像增量水位、WeKnora 知识检索映射 |
+
+> **系统保留前缀（业务严禁自建占用）**：`ag_*`（Agents/Runner）、`kb_*`（内置 Knowledge）、`mail_*`、`notification_*`、`schedule_*`、`authorization*`、`apiKey*`、`user*`、`account`、`session`、`verification`。
+
+---
+
+## 4. 公共表、外部连接与安全治理红线
+
+### 4.1 平台公共表（严禁业务自建重复表）
+- **用户与认证（接入 L1 LDAP + Casdoor SSO）**：
+  - `user`、`account`、`session`、`verification`、`deviceCode`、`userInvitations`、`userPreferences`、`apikey` / `apiKeyRules`
+  - 统一通过 `user.id` 关联责任人、审批人、团队归属；后续接入 Casdoor OIDC/SSO 实现 135 人免密直达。
+- **权限与数据范围（`@nocobase/app-plugin-authorization`）**：
+  - `authorizationPermissionSets`（角色/权限集）、`authorizationPermissionSetAssignments`、`authorizationDefaultAccessRules`、`authorizationRestrictionRules`、`authorizationSharingRules`
+  - **严格按 L5 五大角色及领导层区分数据范围**：领导层看全局；各团队领导（工程研发/采购/项目交付/营销商务）仅看本团队管辖数据，后端接口强制校验，严禁将业务权限挂载到 `authenticated:*` 或 `member`。
+- **文件存储与密级知识分离**：
+  - 普通业务附件复用 `@nocobase/app-plugin-file` / `@nocobase/drive`（`storage/` 或 NAS 挂载）；
+  - **密级文件与知识库（红/黄级）**：历史标书、图集、隐蔽缺陷知识库由 **NAS 七大目录 + WeKnora 密级知识引擎** 承载（L2/L3），NocoBase 仅通过受控内网连接器检索，**严禁将红级密级数据发送到公网外部大模型**。
+
+### 4.2 贯穿 L1–L5 的安全与工程治理红线（开发必查）
+1. **YS 唯一账套源与零二开**：YS 结构化数据统一读取 **PG16 15 分钟只读镜像**，绝不直改 YS 库；确需写回 YS 的操作必须经 **`flow_` 写回防环链 + 审批校验 + 人工审核**。
+2. **数据红黄绿分级**：每张业务表和接口需明确数据密级；**企业 AI 域（100% 限于企业内网，本地 Ollama 推理 + LDAP 强鉴权）与个人 AI 域（连接器仅限脱敏/非密数据）物理/逻辑隔离**。
+3. **全量审计与留痕**：关键写回、审批、数据修改与 AI 连接器调用必须留存审计日志（复用 `@nocobase/audit`）。
+4. **工程治理闭环**：每个需求走 `Spec 审核 → 分支开发 → pnpm check 门禁 → ≥80 分验收 → 源码留存 → FDE 省时基线复盘`。
+
+---
+
+## 5. 当前已完成的模块清单与演进路线
+
+### 5.1 已就绪的平台底座与能力
+| 组件 / 插件 | 当前状态 | 对应五层角色 |
+| :--- | :--- | :--- |
+| 用户、认证与 API Key (`users`, `authentication`, `api-keys`) | 已就绪（待接 Casdoor SSO） | L1/L5 统一认证底座 |
+| 权限中心 (`authorization`, `default-access`, `sharing`, `restriction`) | 已就绪 | 全栈 RBAC 与团队数据隔离 |
+| 文件、邮件、通知、定时调度 (`file`, `mail`, `notification`, `scheduler`) | 已就绪 | L4 消息、催办与定时快照基础 |
+| Agents 与 Runner (`@nocobase/app-plugin-agents`, `nocobase-runner`) | 已就绪（DeepSeek/Gemini/Antigravity/Claude） | L3 AI 开发与执行协同通道 |
+| 内置知识库 (`@nocobase/app-plugin-knowledge`) | 已启用 | 轻量文档知识（后续与 WeKnora 分级协同） |
+
+### 5.2 五层业务模块建设清单（当前基线）
+
+| 能力域 | 表前缀 | L5 对应核心角色 | 当前状态 |
+| :--- | :--- | :--- | :--- |
+| 统一门户与角色入口 (`portal`) | `portal_` / `core_` | 135 人全员（5 类工作台） | 待建设 |
+| 经营驾驶舱 (`cockpit`) | `cockpit_` | 董事长 / 各团队领导 | 待建设 |
+| 跨系统自动流与防环链 (`flow`) | `flow_` | 全体业务 + 审批人 | 待建设 |
+| 数据质检工具 (`dq`) | `dq_` | 财务 / 商务 / 系统管理员 | 待建设 |
+| 营销与商务扩展 (`sales`) | `sales_` | 营销部、商务部 | 待建设 |
+| 采购管理扩展 (`proc`) | `proc_` | 采购部 | 待建设 |
+| 工程研发与项目交付 (`eng`) | `eng_` | 工程研发、项目交付 | 待建设 |
+| 四大数字员工与奇点 FDE (`digital-human`) | `dh_` / `fde_` | 销/采/工/交付 + 全员申报 | 待建设 |
+| 外部底座桥接 (`sync`: YS PG16 / WeKnora / Ollama / Casdoor) | `sync_` | L1–L2 连接层 | 待建设 |
