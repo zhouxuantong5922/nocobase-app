@@ -1,12 +1,21 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import {
   ArrowRightIcon,
+  BotIcon,
   CheckIcon,
   CopyIcon,
+  DatabaseIcon,
+  FolderKanbanIcon,
+  GitBranchIcon,
+  GraduationCapIcon,
+  LayoutDashboardIcon,
   MessageSquareTextIcon,
+  ShieldCheckIcon,
   SparklesIcon,
+  WorkflowIcon,
 } from 'lucide-react';
 import { type ReactElement, useState } from 'react';
+import { Link } from 'react-router';
 
 import { PageContainer } from '#components/page-container';
 import { Button } from '#components/ui/button';
@@ -24,6 +33,73 @@ import { useCopy } from './use-copy.js';
 
 const STEPS = ['describe', 'build', 'review'] as const;
 
+const PORTAL_MODULES = [
+  {
+    key: 'syncYs',
+    to: '/sync',
+    titleKey: 'navigation.syncYs',
+    hint: 'YS 同步水位 · 只读合同/采购/工时镜像（Mock 离线可测）',
+    icon: DatabaseIcon,
+    badge: '本期已实现',
+  },
+  {
+    key: 'dhDevTasks',
+    to: '/digital-human/dev-tasks',
+    titleKey: 'navigation.dhDevTasks',
+    hint: '派发 Git 分支开发任务至本机 Runner（Antigravity / Claude）',
+    icon: GitBranchIcon,
+    badge: '本期已实现',
+  },
+  {
+    key: 'cockpit',
+    to: '/cockpit',
+    titleKey: 'navigation.cockpit',
+    hint: '千万级现金流推演 · 单合同全口径毛利 · 红黄绿预警',
+    icon: LayoutDashboardIcon,
+    badge: '架构就绪',
+  },
+  {
+    key: 'engDrawings',
+    to: '/eng/drawings',
+    titleKey: 'navigation.engDrawings',
+    hint: 'NAS 7 级目录 · 30s 水印预览 · 十年项目追溯包',
+    icon: FolderKanbanIcon,
+    badge: '架构就绪',
+  },
+  {
+    key: 'flowTracking',
+    to: '/flow/tracking',
+    titleKey: 'navigation.flowTracking',
+    hint: '催办点卡 · BOM 集中采购草稿 · 四段式写回 YS',
+    icon: WorkflowIcon,
+    badge: '架构就绪',
+  },
+  {
+    key: 'dhHub',
+    to: '/digital-human',
+    titleKey: 'navigation.dhHub',
+    hint: '四大数字员工双域隔离 · 储能方案库 · FDE 痛点申报',
+    icon: BotIcon,
+    badge: '架构就绪',
+  },
+  {
+    key: 'engSop',
+    to: '/eng/sop',
+    titleKey: 'navigation.engSop',
+    hint: 'Top5 易错工序 3D 视频 · 3 题必考 · 电子签名解锁',
+    icon: GraduationCapIcon,
+    badge: '架构就绪',
+  },
+  {
+    key: 'assetsAudit',
+    to: '/assets/audit',
+    titleKey: 'navigation.assetsAudit',
+    hint: '终端/PDA 盘点 · 企业 IM 入离职同步与安全审计日志',
+    icon: ShieldCheckIcon,
+    badge: '架构就绪',
+  },
+] as const;
+
 export default function HomePage(): ReactElement {
   const { t } = useTranslation();
   const [selected, setSelected] = useState<Capability>();
@@ -40,6 +116,7 @@ export default function HomePage(): ReactElement {
   return (
     <PageContainer>
       <AgentIntro />
+      <PortalQuickSection />
       <section
         aria-labelledby='home-capabilities'
         className='flex flex-col gap-4'
@@ -72,6 +149,63 @@ export default function HomePage(): ReactElement {
         />
       ) : null}
     </PageContainer>
+  );
+}
+
+function PortalQuickSection(): ReactElement {
+  const { t } = useTranslation();
+  return (
+    <section
+      aria-labelledby='portal-quick-launch'
+      className='flex flex-col gap-4'
+    >
+      <div className='flex flex-col gap-1'>
+        <h2 id='portal-quick-launch' className='text-base font-medium'>
+          {t('portal.quickLaunchTitle')}
+        </h2>
+        <p className='text-sm text-muted-foreground'>
+          {t('portal.quickLaunchDescription')}
+        </p>
+      </div>
+      <ul className='grid gap-4 sm:grid-cols-2 xl:grid-cols-4'>
+        {PORTAL_MODULES.map((item) => {
+          const Icon = item.icon;
+          return (
+            <li key={item.key} className='flex'>
+              <Link
+                to={item.to}
+                className='group flex w-full rounded-xl text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50'
+              >
+                <Card className='w-full transition-[translate,box-shadow,background-color] duration-200 ease-out group-hover:-translate-y-0.5 group-hover:bg-hover group-hover:shadow-md motion-reduce:transition-none motion-reduce:group-hover:translate-y-0'>
+                  <CardHeader className='gap-3'>
+                    <div className='flex items-center justify-between'>
+                      <span className='flex size-9 items-center justify-center rounded-lg bg-primary/5 text-primary'>
+                        <Icon className='size-4' aria-hidden />
+                      </span>
+                      <span className='rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] text-muted-foreground'>
+                        {item.badge}
+                      </span>
+                    </div>
+                    <div className='flex flex-col gap-1'>
+                      <CardTitle className='text-base'>
+                        {t(item.titleKey)}
+                      </CardTitle>
+                      <CardDescription className='leading-5'>
+                        {item.hint}
+                      </CardDescription>
+                    </div>
+                  </CardHeader>
+                  <CardFooter className='mt-auto justify-between text-xs text-muted-foreground group-hover:text-foreground'>
+                    {t('portal.openModule')}
+                    <ArrowRightIcon className='size-3.5' aria-hidden />
+                  </CardFooter>
+                </Card>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -168,8 +302,6 @@ function CapabilityCard({
     >
       <Card className='w-full transition-[translate,box-shadow,background-color] duration-200 ease-out group-hover:-translate-y-0.5 group-hover:bg-hover group-hover:shadow-md motion-reduce:transition-none motion-reduce:group-hover:translate-y-0'>
         <CardHeader className='gap-3'>
-          {/* The chip only deepens its tint on hover rather than inverting: swapping a light background and a dark icon
-              passes both through the same color halfway, where the icon vanishes for a moment and reads as a flicker. */}
           <span className='flex size-9 items-center justify-center rounded-lg bg-primary/5 text-primary ring-1 ring-transparent transition-[background-color,box-shadow] duration-200 ease-out group-hover:bg-primary/10 group-hover:ring-border motion-reduce:transition-none'>
             <Icon
               className='size-4 transition-transform duration-200 ease-out group-hover:scale-110 motion-reduce:transition-none'

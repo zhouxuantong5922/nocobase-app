@@ -3,19 +3,49 @@ import { agentsToken } from '@nocobase/app-plugin-agents/server/tokens';
 import { authorizationToken } from '@nocobase/app-plugin-authorization';
 import { ServiceProvider } from '@nocobase/service-provider';
 
+type CliGateCheck =
+  | {
+      readonly kind: 'resource';
+      readonly resource: { readonly type: string; readonly id: string };
+      readonly action: string;
+    }
+  | {
+      readonly kind: 'collection';
+      readonly collection: string;
+      readonly action: 'read' | 'create' | 'update' | 'delete';
+    };
+
 /**
  * The business actions the application's commands name (`x-cli.action`), each with the permission that grants it.
- * The command line offers a command only to a caller holding its action, so an action listed here is offered to
- * exactly those its permission admits; add an entry when a command this application registers names a new one.
+ * Collection-backed actions resolve via `policyFor` because database collection permits carry record policies.
  */
-const CLI_ACTIONS: Readonly<
-  Record<
-    string,
-    { readonly resource: { type: string; id: string }; readonly action: string }
-  >
-> = {
+const CLI_ACTIONS: Readonly<Record<string, CliGateCheck>> = {
   // The Users plugin's user scope commands (`user scope types`, `candidates`, `resolve`): Users · View.
-  'user/read': { resource: { type: 'user', id: '*' }, action: 'read' },
+  'user/read': {
+    kind: 'resource',
+    resource: { type: 'user', id: '*' },
+    action: 'read',
+  },
+  'sync/read': {
+    kind: 'collection',
+    collection: 'syncYsWatermarks',
+    action: 'read',
+  },
+  'sync/run': {
+    kind: 'collection',
+    collection: 'syncYsWatermarks',
+    action: 'create',
+  },
+  'fde/devTaskRead': {
+    kind: 'collection',
+    collection: 'fdeDevTasks',
+    action: 'read',
+  },
+  'fde/devTaskReport': {
+    kind: 'collection',
+    collection: 'fdeDevTasks',
+    action: 'update',
+  },
 };
 
 /**
@@ -50,9 +80,17 @@ export default class CliActionGateProvider extends ServiceProvider<Application> 
             ? new Set(identity.agent?.actions ?? [])
             : undefined;
         const held = new Set<string>();
-        for (const [key, request] of Object.entries(CLI_ACTIONS)) {
+        for (const [key, check] of Object.entries(CLI_ACTIONS)) {
           if (configured && !configured.has(key)) continue;
-          if (await access.can(request)) held.add(key);
+          if (check.kind === 'collection') {
+            const policy = await authorization.database.policyFor(
+              check.collection,
+              access,
+            );
+            if (policy[check.action] !== false) held.add(key);
+          } else if (await access.can(check)) {
+            held.add(key);
+          }
         }
         return held;
       },

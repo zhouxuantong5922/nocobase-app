@@ -1,5 +1,17 @@
+import {
+  Bot,
+  Calculator,
+  Database,
+  FolderKanban,
+  GitBranch,
+  GitFork,
+  GraduationCap,
+  Home,
+  LayoutDashboard,
+  ShieldCheck,
+  Workflow,
+} from 'lucide-react';
 import databaseExplorerRoutes from './pages/settings/database-explorer/routes.js';
-import { Home } from 'lucide-react';
 import personalSettingsRoutes from './pages/me/routes.js';
 import workflowSettingsRoutes from './pages/settings/workflows/routes.js';
 import settingsShellRoutes from './pages/settings/shell-routes.js';
@@ -16,8 +28,144 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     auth: 'required',
     componentLoader: () => import('./pages/home/index.js'),
     name: 'home',
-    navigation: { title: 'navigation.home', icon: Home },
+    navigation: { title: 'navigation.home', icon: Home, order: 0 },
     path: '/',
+  },
+  {
+    auth: 'required',
+    authz: { resource: { type: 'page', id: 'sync/ys' }, action: 'access' },
+    componentLoader: () => import('./pages/sync/index.js'),
+    name: 'syncYs',
+    navigation: { title: 'navigation.syncYs', icon: Database, order: 10 },
+    breadcrumb: { title: 'navigation.syncYs' },
+    path: '/sync',
+    children: [
+      {
+        auth: 'required',
+        authz: { resource: { type: 'page', id: 'sync/ys' }, action: 'access' },
+        componentLoader: () => import('./pages/sync/topology.js'),
+        name: 'syncTopology',
+        navigation: {
+          title: 'navigation.syncTopology',
+          icon: GitFork,
+          order: 10,
+        },
+        breadcrumb: { title: 'navigation.syncTopology' },
+        presentation: { kind: 'child-page' },
+        path: 'topology',
+      },
+    ],
+  },
+  {
+    auth: 'required',
+    authz: { resource: { type: 'page', id: 'cockpit/view' }, action: 'access' },
+    componentLoader: () => import('./pages/cockpit/index.js'),
+    name: 'cockpit',
+    navigation: {
+      title: 'navigation.cockpit',
+      icon: LayoutDashboard,
+      order: 20,
+    },
+    breadcrumb: { title: 'navigation.cockpit' },
+    path: '/cockpit',
+    children: [
+      {
+        auth: 'required',
+        authz: { resource: { type: 'page', id: 'sync/ys' }, action: 'access' },
+        componentLoader: () => import('./pages/mrp/index.js'),
+        name: 'mrpCenter',
+        navigation: {
+          title: 'navigation.mrpCenter',
+          icon: Calculator,
+          order: 10,
+        },
+        breadcrumb: { title: 'navigation.mrpCenter' },
+        presentation: { kind: 'child-page' },
+        path: 'mrp',
+      },
+    ],
+  },
+  {
+    auth: 'required',
+    authz: { resource: { type: 'page', id: 'eng/drawings' }, action: 'access' },
+    componentLoader: () => import('./pages/eng/drawings.js'),
+    name: 'engDrawings',
+    navigation: {
+      title: 'navigation.engDrawings',
+      icon: FolderKanban,
+      order: 30,
+    },
+    breadcrumb: { title: 'navigation.engDrawings' },
+    path: '/eng/drawings',
+  },
+  {
+    auth: 'required',
+    authz: {
+      resource: { type: 'page', id: 'flow/tracking' },
+      action: 'access',
+    },
+    componentLoader: () => import('./pages/flow/tracking.js'),
+    name: 'flowTracking',
+    navigation: {
+      title: 'navigation.flowTracking',
+      icon: Workflow,
+      order: 40,
+    },
+    breadcrumb: { title: 'navigation.flowTracking' },
+    path: '/flow/tracking',
+  },
+  {
+    auth: 'required',
+    authz: { resource: { type: 'page', id: 'dh/hub' }, action: 'access' },
+    componentLoader: () => import('./pages/digital-human/index.js'),
+    name: 'dhHub',
+    navigation: { title: 'navigation.dhHub', icon: Bot, order: 50 },
+    breadcrumb: { title: 'navigation.dhHub' },
+    path: '/digital-human',
+    children: [
+      {
+        auth: 'required',
+        authz: {
+          resource: { type: 'page', id: 'dh/devTasks' },
+          action: 'access',
+        },
+        componentLoader: () => import('./pages/digital-human/dev-tasks.js'),
+        name: 'dhDevTasks',
+        navigation: {
+          title: 'navigation.dhDevTasks',
+          icon: GitBranch,
+          order: 10,
+        },
+        breadcrumb: { title: 'navigation.dhDevTasks' },
+        path: '/digital-human/dev-tasks',
+      },
+    ],
+  },
+  {
+    auth: 'required',
+    authz: { resource: { type: 'page', id: 'eng/sop' }, action: 'access' },
+    componentLoader: () => import('./pages/eng/sop.js'),
+    name: 'engSop',
+    navigation: {
+      title: 'navigation.engSop',
+      icon: GraduationCap,
+      order: 60,
+    },
+    breadcrumb: { title: 'navigation.engSop' },
+    path: '/eng/sop',
+  },
+  {
+    auth: 'required',
+    authz: { resource: { type: 'page', id: 'assets/audit' }, action: 'access' },
+    componentLoader: () => import('./pages/assets/audit.js'),
+    name: 'assetsAudit',
+    navigation: {
+      title: 'navigation.assetsAudit',
+      icon: ShieldCheck,
+      order: 70,
+    },
+    breadcrumb: { title: 'navigation.assetsAudit' },
+    path: '/assets/audit',
   },
   {
     auth: 'guest',

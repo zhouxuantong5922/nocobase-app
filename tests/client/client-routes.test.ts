@@ -67,6 +67,14 @@ describe('app client routes', () => {
     // The landing page opted out of page authorization, so they are reachable by every signed-in user.
     expect(pageAuthorizations(resolved.routes)).toEqual([
       { name: 'home', authorizedAs: null },
+      { name: 'syncYs', authorizedAs: 'sync/ys' },
+      { name: 'cockpit', authorizedAs: 'cockpit/view' },
+      { name: 'engDrawings', authorizedAs: 'eng/drawings' },
+      { name: 'flowTracking', authorizedAs: 'flow/tracking' },
+      { name: 'dhHub', authorizedAs: 'dh/hub' },
+      { name: 'dhDevTasks', authorizedAs: 'dh/devTasks' },
+      { name: 'engSop', authorizedAs: 'eng/sop' },
+      { name: 'assetsAudit', authorizedAs: 'assets/audit' },
       { name: 'settingsHome', authorizedAs: null },
       { name: 'settingsUsers', authorizedAs: 'user:*' },
       { name: 'settingsUserCreate', authorizedAs: 'user:*' },
