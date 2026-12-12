@@ -132,6 +132,8 @@ export interface MrpPurchaseSuggestionItem {
   readonly sourceParents: readonly string[];
   /** 毛需求数据源：来自哪张销售订单 / 备货需求、经哪个母件、贡献多少 */
   readonly demandSources?: readonly MrpDemandSource[];
+  /** 未截断前的真实源单总数（前端展示「已展示前 40 笔，其余 N 笔已折叠」） */
+  readonly totalDemandSourceCount?: number;
   readonly grossRequirement: number;
   readonly currentStock: number;
   readonly availableStock: number;
@@ -1071,6 +1073,7 @@ export async function runMrpSimulation(
         .sort((a, b) => b.qty - a.qty)
         .slice(0, 40)
         .map((x) => ({ ...x, qty: round4(x.qty) })),
+      totalDemandSourceCount: agg.sources.size,
       grossRequirement,
       currentStock,
       availableStock,
@@ -1431,9 +1434,16 @@ export async function getMrpMarginOverview(
       ? round2(actualMat + actualSub + overhead)
       : 0;
 
-    const stage1MarginPct = calcMarginPct(revExTax, stage1EstCost);
-    const stage2BookMarginPct = calcMarginPct(revExTax, stage2BookCost);
-    const stage2RiskMarginPct = calcMarginPct(revExTax, stage2RiskCost);
+    // OPT-01 方案 A：无 BOM 项目不强行用 8% 工费算出虚高 92% 毛利，阶段 1/2 置空待补 BOM
+    const stage1MarginPct = hasBom
+      ? calcMarginPct(revExTax, stage1EstCost)
+      : null;
+    const stage2BookMarginPct = hasBom
+      ? calcMarginPct(revExTax, stage2BookCost)
+      : null;
+    const stage2RiskMarginPct = hasBom
+      ? calcMarginPct(revExTax, stage2RiskCost)
+      : null;
     const stage3ActualMarginPct = hasActual
       ? calcMarginPct(revExTax, stage3TotalCost)
       : null;
@@ -1575,9 +1585,11 @@ export async function getMrpMarginOverview(
         sumRev += r.revenueExTax;
         sumCost += r.stage3TotalCost;
       } else if (stage === 'stage2Risk') {
+        if (!r.hasBom) continue;
         sumRev += r.revenueExTax;
         sumCost += r.stage2RiskCost;
       } else {
+        if (!r.hasBom) continue;
         sumRev += r.revenueExTax;
         sumCost += r.stage1EstCost;
       }
@@ -1628,6 +1640,7 @@ export async function getMrpMarginOverview(
     period: string;
     count: number;
     revenueExTax: number;
+    bomRevenueExTax: number;
     stage1Cost: number;
     stage2RiskCost: number;
     stage3RevWithActual: number;
@@ -1644,6 +1657,7 @@ export async function getMrpMarginOverview(
         period,
         count: 0,
         revenueExTax: 0,
+        bomRevenueExTax: 0,
         stage1Cost: 0,
         stage2RiskCost: 0,
         stage3RevWithActual: 0,
@@ -1655,8 +1669,11 @@ export async function getMrpMarginOverview(
     }
     b.count += 1;
     b.revenueExTax += r.revenueExTax;
-    b.stage1Cost += r.stage1EstCost;
-    b.stage2RiskCost += r.stage2RiskCost;
+    if (r.hasBom) {
+      b.bomRevenueExTax += r.revenueExTax;
+      b.stage1Cost += r.stage1EstCost;
+      b.stage2RiskCost += r.stage2RiskCost;
+    }
     if (r.stage3TotalCost > 0) {
       b.stage3RevWithActual += r.revenueExTax;
       b.stage3Cost += r.stage3TotalCost;
@@ -1671,9 +1688,15 @@ export async function getMrpMarginOverview(
       count: b.count,
       revenueExTax: round2(b.revenueExTax),
       stage1Cost: round2(b.stage1Cost),
-      stage1MarginPct: calcMarginPct(b.revenueExTax, b.stage1Cost),
+      stage1MarginPct:
+        b.bomRevenueExTax > 0
+          ? calcMarginPct(b.bomRevenueExTax, b.stage1Cost)
+          : null,
       stage2RiskCost: round2(b.stage2RiskCost),
-      stage2RiskMarginPct: calcMarginPct(b.revenueExTax, b.stage2RiskCost),
+      stage2RiskMarginPct:
+        b.bomRevenueExTax > 0
+          ? calcMarginPct(b.bomRevenueExTax, b.stage2RiskCost)
+          : null,
       stage3Cost: round2(b.stage3Cost),
       stage3MarginPct:
         b.stage3RevWithActual > 0
@@ -2213,6 +2236,243 @@ export async function getMrpSimulationRunById(
         return [];
       }
     })(),
+  };
+}
+
+export async function exportMrpMaterialSourcesCsv(
+  database: DatabaseManager,
+  runId: string,
+  materialCode: string,
+) {
+  const detail = await getMrpSimulationRunById(database, runId);
+  if (!detail) return null;
+  const targetMat = materialCode.trim();
+  const conn = database.connection();
+  const recRepo = conn.repository<SyncYsRecordRow>('syncYsRecords');
+  const scope = detail.run.demandScope as
+    'sales_order' | 'project' | 'forecast' | 'all_open';
+  const targetCode = (detail.run.targetCode || '').trim();
+  const ctx = await loadMrpContext(database);
+
+  const inactiveProjectCodes = new Set<string>();
+  if (scope === 'all_open') {
+    const marginRows = await conn
+      .repository<{ projectCode: string | null; projectStatus: string }>(
+        'mrpProjectMargins',
+      )
+      .findMany({ limit: 50000 });
+    for (const m of marginRows) {
+      if (
+        m.projectCode &&
+        (m.projectStatus === 'obsolete' || m.projectStatus === 'delivered')
+      ) {
+        inactiveProjectCodes.add(m.projectCode.trim());
+      }
+    }
+  }
+
+  const demands: DemandEntry[] = [];
+  if (scope === 'forecast' || scope === 'all_open') {
+    const forecastRows = await recRepo.findMany({
+      filter: { unitKey: 'mfg_sales_forecast' },
+      limit: 5000,
+    });
+    for (const r of forecastRows) {
+      if (
+        scope === 'forecast' &&
+        targetCode &&
+        r.docCode !== targetCode &&
+        r.materialCode !== targetCode
+      ) {
+        continue;
+      }
+      const qty = Math.max(0, toNum(r.qty, 0));
+      const mat = (r.materialCode || '').trim();
+      if (!mat || qty <= 0) continue;
+      demands.push({
+        demandCode: r.docCode,
+        projectCode: r.projectCode,
+        materialCode: mat,
+        materialName: r.materialName || ctx.materialNameByCode.get(mat) || mat,
+        qty,
+        revenueExTax: 0,
+        orderEstCost: 0,
+        customerName: r.partnerName || '备货独立需求',
+        sourceType: 'forecast',
+      });
+    }
+  }
+  if (scope !== 'forecast') {
+    const salesRows = await recRepo.findMany({
+      filter: { unitKey: 'sales_order' },
+      limit: 10000,
+    });
+    for (const r of salesRows) {
+      const raw = safeJsonParse(r.rawPayload);
+      if (
+        scope === 'all_open' &&
+        r.projectCode &&
+        inactiveProjectCodes.has(r.projectCode.trim())
+      ) {
+        continue;
+      }
+      if (scope === 'project' && targetCode) {
+        if ((r.projectCode || '').trim() !== targetCode) continue;
+      } else if (scope === 'sales_order' && targetCode) {
+        if (r.docCode.trim() !== targetCode) continue;
+      }
+      const qty = toNum(raw.qty ?? r.qty, 0);
+      const sendQty = toNum(raw.sendQty, 0);
+      const openQty =
+        scope === 'all_open' ? Math.max(0, qty - sendQty) : Math.max(0, qty);
+      if (openQty <= 0) continue;
+      const mat = (
+        r.materialCode ||
+        (typeof raw.skuCode === 'string' ? raw.skuCode : '') ||
+        (typeof raw.productId === 'string' ? raw.productId : '')
+      ).trim();
+      if (!mat) continue;
+      demands.push({
+        demandCode: r.docCode,
+        projectCode: r.projectCode,
+        materialCode: mat,
+        materialName: r.materialName || ctx.materialNameByCode.get(mat) || mat,
+        qty: openQty,
+        revenueExTax: 0,
+        orderEstCost: 0,
+        customerName: r.partnerName || '客户',
+        sourceType: 'sales_order',
+      });
+    }
+  }
+
+  const remainingAvailByMat = new Map<string, number>();
+  for (const [code, st] of ctx.stockByMat.entries()) {
+    remainingAvailByMat.set(code, Math.max(0, st.availableQty));
+  }
+  const sourceMap = new Map<string, MrpDemandSource>();
+  let currentRoot: DemandEntry | null = null;
+
+  const explode = (
+    matCode: string,
+    qtyNeeded: number,
+    level: number,
+    parentLabel: string,
+    visited: Set<string>,
+  ) => {
+    if (qtyNeeded <= 0) return;
+    const children = ctx.bomByParent.get(matCode);
+    const hasBom = Boolean(
+      children && children.length > 0 && !visited.has(matCode),
+    );
+    if (!hasBom) {
+      if (matCode === targetMat && currentRoot) {
+        const key = `${currentRoot.demandCode}|${parentLabel}`;
+        const ex = sourceMap.get(key);
+        if (ex) {
+          sourceMap.set(key, { ...ex, qty: ex.qty + qtyNeeded });
+        } else {
+          sourceMap.set(key, {
+            sourceType: currentRoot.sourceType ?? 'sales_order',
+            sourceUnit:
+              currentRoot.sourceType === 'forecast'
+                ? 'mfg_sales_forecast'
+                : 'sales_order',
+            demandCode: currentRoot.demandCode,
+            projectCode: currentRoot.projectCode,
+            customerName: currentRoot.customerName,
+            rootMaterialCode: currentRoot.materialCode,
+            rootMaterialName: currentRoot.materialName,
+            rootQty: currentRoot.qty,
+            parentMaterialCode: parentLabel,
+            qty: qtyNeeded,
+          });
+        }
+      }
+      return;
+    }
+    const semiAvail = remainingAvailByMat.get(matCode) ?? 0;
+    const usedSemi = level > 0 ? Math.min(semiAvail, qtyNeeded) : 0;
+    if (usedSemi > 0) remainingAvailByMat.set(matCode, semiAvail - usedSemi);
+    const shortage = qtyNeeded - usedSemi;
+    if (shortage <= 0) return;
+    const nextVisited = new Set(visited);
+    nextVisited.add(matCode);
+    for (const edge of children!) {
+      explode(
+        edge.componentCode,
+        shortage * edge.unitQty * (1 + edge.scrapRate) + edge.fixedLoss,
+        level + 1,
+        matCode,
+        nextVisited,
+      );
+    }
+  };
+
+  for (const d of demands) {
+    currentRoot = d;
+    explode(d.materialCode, d.qty, 0, d.demandCode, new Set<string>());
+  }
+
+  let allSources = [...sourceMap.values()]
+    .sort((a, b) => b.qty - a.qty)
+    .map((x) => ({ ...x, qty: round4(x.qty) }));
+  if (allSources.length === 0) {
+    const saved = detail.purchaseSuggestions.find(
+      (s) => s.materialCode === targetMat,
+    );
+    if (saved?.demandSources?.length) {
+      allSources = [...saved.demandSources];
+    }
+  }
+  const totalQty = allSources.reduce((acc, s) => acc + s.qty, 0);
+  const headers = [
+    '模拟批次',
+    '物料编码',
+    '数据来源',
+    'YS同步单元',
+    '源单号',
+    '项目编码',
+    '客户/需求方',
+    '顶层成品编码',
+    '顶层成品名称',
+    '订单未发/需求量',
+    '直接母件',
+    '贡献毛需求',
+    '占总毛需求(%)',
+  ];
+  const lines = [headers.map(csvEscape).join(',')];
+  for (const s of allSources) {
+    const share = totalQty > 0 ? round2((s.qty / totalQty) * 100) : 0;
+    lines.push(
+      [
+        detail.run.runCode,
+        targetMat,
+        s.sourceType === 'forecast'
+          ? '备货独立需求'
+          : s.sourceType === 'snapshot'
+            ? '工程BOM快照'
+            : '销售订单',
+        s.sourceUnit,
+        s.demandCode,
+        s.projectCode ?? '未挂项目号',
+        s.customerName,
+        s.rootMaterialCode,
+        s.rootMaterialName,
+        s.rootQty,
+        s.parentMaterialCode,
+        s.qty,
+        share,
+      ]
+        .map(csvEscape)
+        .join(','),
+    );
+  }
+  const safeMat = targetMat.replaceAll(/[^a-zA-Z0-9_-]/g, '_');
+  return {
+    filename: `${detail.run.runCode}-${safeMat}-sources.csv`,
+    csv: `\uFEFF${lines.join('\r\n')}`,
+    count: allSources.length,
   };
 }
 

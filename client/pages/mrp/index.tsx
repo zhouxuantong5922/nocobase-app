@@ -190,6 +190,7 @@ interface PurchaseSuggestionItem {
   readonly level: number;
   readonly sourceParents: readonly string[];
   readonly demandSources?: readonly MrpDemandSourceEntry[];
+  readonly totalDemandSourceCount?: number;
   readonly grossRequirement: number;
   readonly currentStock: number;
   readonly availableStock: number;
@@ -1881,255 +1882,296 @@ export default function MrpMarginCenterPage(): ReactElement {
                     </label>
                   </div>
                 </CardHeader>
-                <CardContent className='space-y-3 overflow-x-auto'>
-                  <table className='w-full text-left text-xs'>
-                    <thead className='border-b bg-muted/40 text-muted-foreground'>
-                      <tr>
-                        <th className='px-3 py-2'>项目编码 / 销售订单</th>
-                        <th className='px-3 py-2'>项目状态</th>
-                        <th className='px-3 py-2'>最新单据日期</th>
-                        <th className='px-3 py-2'>客户</th>
-                        <th className='px-3 py-2 text-right'>不含税收入</th>
-                        <th className='px-3 py-2 text-right'>
-                          <button
-                            type='button'
-                            className='inline-flex items-center gap-1 hover:text-foreground'
-                            onClick={() => setFormulaGuideOpen(true)}
-                          >
-                            1. 报价预估毛利
-                            <HelpCircleIcon className='size-3' aria-hidden />
-                          </button>
-                        </th>
-                        <th className='px-3 py-2 text-right'>
-                          <button
-                            type='button'
-                            className='inline-flex items-center gap-1 hover:text-foreground'
-                            onClick={() => setFormulaGuideOpen(true)}
-                          >
-                            2. MRP 动态毛利（账面 / 风险调整）
-                            <HelpCircleIcon className='size-3' aria-hidden />
-                          </button>
-                        </th>
-                        <th className='px-3 py-2 text-right'>
-                          <button
-                            type='button'
-                            className='inline-flex items-center gap-1 hover:text-foreground'
-                            onClick={() => setFormulaGuideOpen(true)}
-                          >
-                            3. 完工实际毛利（领料+委外）
-                            <HelpCircleIcon className='size-3' aria-hidden />
-                          </button>
-                        </th>
-                        <th className='px-3 py-2'>
-                          <button
-                            type='button'
-                            className='inline-flex items-center gap-1 hover:text-foreground'
-                            onClick={() => setFormulaGuideOpen(true)}
-                          >
-                            预警与偏差归因
-                            <HelpCircleIcon className='size-3' aria-hidden />
-                          </button>
-                        </th>
-                        <th className='px-3 py-2 text-right'>操作</th>
-                      </tr>
-                    </thead>
-                    <tbody className='divide-y'>
-                      {marginRows.length === 0 ? (
+                <CardContent className='space-y-3'>
+                  <div className='max-h-[68vh] overflow-auto rounded-md border'>
+                    <table className='w-full min-w-[1160px] text-left text-xs'>
+                      <thead className='sticky top-0 z-10 border-b bg-muted text-muted-foreground'>
                         <tr>
-                          <td
-                            colSpan={10}
-                            className='px-3 py-8 text-center text-muted-foreground'
-                          >
-                            暂无匹配的销售订单/项目数据。
-                          </td>
+                          <th className='px-3 py-2'>项目编码 / 销售订单</th>
+                          <th className='px-3 py-2'>项目状态</th>
+                          <th className='px-3 py-2'>最新单据日期</th>
+                          <th className='px-3 py-2'>客户</th>
+                          <th className='px-3 py-2 text-right'>不含税收入</th>
+                          <th className='px-3 py-2 text-right'>
+                            <button
+                              type='button'
+                              className='inline-flex items-center gap-1 hover:text-foreground'
+                              onClick={() => setFormulaGuideOpen(true)}
+                            >
+                              1. 报价预估毛利
+                              <HelpCircleIcon className='size-3' aria-hidden />
+                            </button>
+                          </th>
+                          <th className='px-3 py-2 text-right'>
+                            <button
+                              type='button'
+                              className='inline-flex items-center gap-1 hover:text-foreground'
+                              onClick={() => setFormulaGuideOpen(true)}
+                            >
+                              2. MRP 动态毛利（账面 / 风险调整）
+                              <HelpCircleIcon className='size-3' aria-hidden />
+                            </button>
+                          </th>
+                          <th className='px-3 py-2 text-right'>
+                            <button
+                              type='button'
+                              className='inline-flex items-center gap-1 hover:text-foreground'
+                              onClick={() => setFormulaGuideOpen(true)}
+                            >
+                              3. 完工实际毛利（领料+委外）
+                              <HelpCircleIcon className='size-3' aria-hidden />
+                            </button>
+                          </th>
+                          <th className='px-3 py-2'>
+                            <button
+                              type='button'
+                              className='inline-flex items-center gap-1 hover:text-foreground'
+                              onClick={() => setFormulaGuideOpen(true)}
+                            >
+                              预警与偏差归因
+                              <HelpCircleIcon className='size-3' aria-hidden />
+                            </button>
+                          </th>
+                          <th className='px-3 py-2 text-right'>操作</th>
                         </tr>
-                      ) : (
-                        marginRows.map((row) => (
-                          <tr key={row.targetKey} className='hover:bg-muted/30'>
-                            <td className='px-3 py-2.5'>
-                              <div className='flex items-center gap-1.5 font-medium'>
-                                <button
-                                  type='button'
-                                  className='text-left text-primary underline-offset-2 hover:underline'
-                                  onClick={() => setAuditRow(row)}
-                                >
-                                  {row.projectCode || '未挂项目号'}
-                                </button>
-                                {row.hasBom ? (
-                                  <StatusBadge tone='success'>
-                                    有BOM
-                                  </StatusBadge>
-                                ) : (
-                                  <StatusBadge tone='warning'>
-                                    无BOM
-                                  </StatusBadge>
-                                )}
-                                {row.isArchived && (
-                                  <StatusBadge tone='neutral'>
-                                    已归档
-                                  </StatusBadge>
-                                )}
-                              </div>
-                              <div className='max-w-56 truncate text-[11px] text-muted-foreground'>
-                                {row.projectName &&
-                                row.projectName !== row.projectCode
-                                  ? `${row.projectName} · `
-                                  : ''}
-                                {row.salesOrderCodes.length > 0
-                                  ? `${row.salesOrderCodes.slice(0, 2).join('、')}${row.salesOrderCodes.length > 2 ? ` 等 ${row.salesOrderCodes.length} 单` : ''}`
-                                  : '无销售订单'}
-                              </div>
-                            </td>
-                            <td className='whitespace-nowrap px-3 py-2.5'>
-                              <StatusBadge
-                                tone={
-                                  row.projectStatus === 'delivered'
-                                    ? 'success'
-                                    : row.projectStatus === 'in_progress'
-                                      ? 'info'
-                                      : row.projectStatus === 'unassigned'
-                                        ? 'warning'
-                                        : 'neutral'
-                                }
-                              >
-                                {row.projectStatusLabel}
-                              </StatusBadge>
-                            </td>
-                            <td className='whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-muted-foreground'>
-                              {row.latestOrderDate || '—'}
-                            </td>
-                            <td className='max-w-44 truncate px-3 py-2.5'>
-                              {row.customerName}
-                            </td>
-                            <td className='px-3 py-2.5 text-right font-medium'>
-                              {fmtMoney(row.revenueExTax)}
-                            </td>
-                            <td className='px-3 py-2.5 text-right'>
-                              <div className='font-medium'>
-                                {fmtPct(row.stage1MarginPct)}
-                              </div>
-                              <div className='text-[11px] text-muted-foreground'>
-                                成本 {fmtMoney(row.stage1EstCost)}
-                              </div>
-                            </td>
-                            <td className='px-3 py-2.5 text-right'>
-                              <div className='font-medium'>
-                                {fmtPct(row.stage2BookMarginPct)} /{' '}
-                                <span
-                                  className={
-                                    row.stage2ObsolescenceCost > 0
-                                      ? 'text-destructive'
-                                      : ''
-                                  }
-                                >
-                                  {fmtPct(row.stage2RiskMarginPct)}
-                                </span>
-                              </div>
-                              {row.stage2ObsolescenceCost > 0 && (
-                                <div className='text-[11px] text-destructive'>
-                                  含呆滞 {fmtMoney(row.stage2ObsolescenceCost)}
-                                </div>
-                              )}
-                            </td>
-                            <td className='px-3 py-2.5 text-right'>
-                              <div className='font-medium'>
-                                {fmtPct(row.stage3ActualMarginPct)}
-                              </div>
-                              {row.stage3TotalCost > 0 && (
-                                <div className='text-[11px] text-muted-foreground'>
-                                  实际 {fmtMoney(row.stage3TotalCost)}
-                                </div>
-                              )}
-                            </td>
-                            <td className='px-3 py-2.5'>
-                              <div className='flex flex-wrap gap-1'>
-                                {row.belowRedline ? (
-                                  <StatusBadge tone='warning'>
-                                    低于红线
-                                  </StatusBadge>
-                                ) : (
-                                  <StatusBadge tone='success'>健康</StatusBadge>
-                                )}
-                                {row.warningTags.slice(0, 2).map((tag) => (
-                                  <span
-                                    key={tag}
-                                    className='rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground'
-                                  >
-                                    {tag}
-                                  </span>
-                                ))}
-                              </div>
-                            </td>
-                            <td className='px-3 py-2.5 text-right'>
-                              <div className='flex justify-end gap-1'>
-                                <Button
-                                  size='sm'
-                                  variant='ghost'
-                                  onClick={() => setAuditRow(row)}
-                                >
-                                  穿透明细
-                                </Button>
-                                <Button
-                                  size='sm'
-                                  variant='ghost'
-                                  title={
-                                    row.isArchived ? '取消归档' : '标记归档'
-                                  }
-                                  onClick={() => void handleToggleArchive(row)}
-                                >
-                                  {row.isArchived ? (
-                                    <ArchiveRestoreIcon className='size-3.5' />
-                                  ) : (
-                                    <ArchiveIcon className='size-3.5 text-muted-foreground' />
-                                  )}
-                                </Button>
-                                <Button
-                                  size='sm'
-                                  variant='outline'
-                                  disabled={
-                                    simRunning ||
-                                    row.projectStatus === 'obsolete' ||
-                                    row.projectStatus === 'delivered'
-                                  }
-                                  title={
-                                    row.projectStatus === 'obsolete'
-                                      ? '废弃/无单项目不可运行 MRP'
-                                      : row.projectStatus === 'delivered'
-                                        ? '已完工/已交付项目不再需要 MRP'
-                                        : '对该项目 / 订单运行 MRP'
-                                  }
-                                  onClick={() => {
-                                    const scope = row.projectCode
-                                      ? 'project'
-                                      : 'sales_order';
-                                    const code =
-                                      row.projectCode ||
-                                      row.salesOrderCodes[0] ||
-                                      '';
-                                    setSimScope(scope);
-                                    setSimTargetCode(code);
-                                    void handleRunSimulation({
-                                      scope,
-                                      targetCode: code,
-                                    });
-                                  }}
-                                >
-                                  <PlayIcon className='size-3' aria-hidden />
-                                  {simRunning &&
-                                  simRunningLabel ===
-                                    (row.projectCode ||
-                                      row.salesOrderCodes[0] ||
-                                      '')
-                                    ? '运行中…'
-                                    : '跑 MRP'}
-                                </Button>
-                              </div>
+                      </thead>
+                      <tbody className='divide-y'>
+                        {marginRows.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={10}
+                              className='px-3 py-8 text-center text-muted-foreground'
+                            >
+                              暂无匹配的销售订单/项目数据。
                             </td>
                           </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
+                        ) : (
+                          marginRows.map((row) => (
+                            <tr
+                              key={row.targetKey}
+                              className='hover:bg-muted/30'
+                            >
+                              <td className='px-3 py-2.5'>
+                                <div className='flex items-center gap-1.5 font-medium'>
+                                  <button
+                                    type='button'
+                                    className='text-left text-primary underline-offset-2 hover:underline'
+                                    onClick={() => setAuditRow(row)}
+                                  >
+                                    {row.projectCode || '未挂项目号'}
+                                  </button>
+                                  {row.hasBom ? (
+                                    <StatusBadge tone='success'>
+                                      有BOM
+                                    </StatusBadge>
+                                  ) : (
+                                    <StatusBadge tone='warning'>
+                                      无BOM
+                                    </StatusBadge>
+                                  )}
+                                  {row.isArchived && (
+                                    <StatusBadge tone='neutral'>
+                                      已归档
+                                    </StatusBadge>
+                                  )}
+                                </div>
+                                <div className='max-w-56 truncate text-[11px] text-muted-foreground'>
+                                  {row.projectName &&
+                                  row.projectName !== row.projectCode
+                                    ? `${row.projectName} · `
+                                    : ''}
+                                  {row.salesOrderCodes.length > 0
+                                    ? `${row.salesOrderCodes.slice(0, 2).join('、')}${row.salesOrderCodes.length > 2 ? ` 等 ${row.salesOrderCodes.length} 单` : ''}`
+                                    : '无销售订单'}
+                                </div>
+                              </td>
+                              <td className='whitespace-nowrap px-3 py-2.5'>
+                                <StatusBadge
+                                  tone={
+                                    row.projectStatus === 'delivered'
+                                      ? 'success'
+                                      : row.projectStatus === 'in_progress'
+                                        ? 'info'
+                                        : row.projectStatus === 'unassigned'
+                                          ? 'warning'
+                                          : 'neutral'
+                                  }
+                                >
+                                  {row.projectStatusLabel}
+                                </StatusBadge>
+                              </td>
+                              <td className='whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-muted-foreground'>
+                                {row.latestOrderDate || '—'}
+                              </td>
+                              <td className='max-w-44 truncate px-3 py-2.5'>
+                                {row.customerName}
+                              </td>
+                              <td className='px-3 py-2.5 text-right font-medium'>
+                                {fmtMoney(row.revenueExTax)}
+                              </td>
+                              <td className='px-3 py-2.5 text-right'>
+                                {row.hasBom ? (
+                                  <>
+                                    <div className='font-medium'>
+                                      {fmtPct(row.stage1MarginPct)}
+                                    </div>
+                                    <div className='text-[11px] text-muted-foreground'>
+                                      成本 {fmtMoney(row.stage1EstCost)}
+                                    </div>
+                                  </>
+                                ) : (
+                                  <span
+                                    className='font-medium text-amber-600'
+                                    title='缺少 BOM 清单，无法计算标准材料成本'
+                                  >
+                                    待补BOM
+                                  </span>
+                                )}
+                              </td>
+                              <td
+                                className='px-3 py-2.5 text-right'
+                                title='账面：不含 MOQ 呆滞的动态毛利；含呆滞：扣除专用件 MOQ 超采呆滞成本后的风险调整毛利'
+                              >
+                                {row.hasBom ? (
+                                  <>
+                                    <div className='font-medium'>
+                                      <span className='mr-1 text-[10px] font-normal text-muted-foreground'>
+                                        账面
+                                      </span>
+                                      {fmtPct(row.stage2BookMarginPct)}
+                                    </div>
+                                    {row.stage2ObsolescenceCost > 0 ? (
+                                      <div className='text-[11px] font-medium text-destructive'>
+                                        含呆滞 {fmtPct(row.stage2RiskMarginPct)}
+                                      </div>
+                                    ) : (
+                                      <div className='text-[11px] text-muted-foreground'>
+                                        含呆滞 {fmtPct(row.stage2RiskMarginPct)}
+                                        （无呆滞）
+                                      </div>
+                                    )}
+                                  </>
+                                ) : (
+                                  <span
+                                    className='font-medium text-amber-600'
+                                    title='缺少 BOM 清单，无法进行 MRP 锁库毛利测算'
+                                  >
+                                    待补BOM
+                                  </span>
+                                )}
+                              </td>
+                              <td className='px-3 py-2.5 text-right'>
+                                <div className='font-medium'>
+                                  {fmtPct(row.stage3ActualMarginPct)}
+                                </div>
+                                {row.stage3TotalCost > 0 && (
+                                  <div className='text-[11px] text-muted-foreground'>
+                                    实际 {fmtMoney(row.stage3TotalCost)}
+                                  </div>
+                                )}
+                              </td>
+                              <td className='px-3 py-2.5'>
+                                <div className='flex flex-wrap gap-1'>
+                                  {row.belowRedline ? (
+                                    <StatusBadge tone='warning'>
+                                      低于红线
+                                    </StatusBadge>
+                                  ) : !row.hasBom && !row.isObsolete ? (
+                                    <StatusBadge tone='warning'>
+                                      缺BOM待测
+                                    </StatusBadge>
+                                  ) : row.isObsolete ? (
+                                    <StatusBadge tone='neutral'>
+                                      无单/废弃
+                                    </StatusBadge>
+                                  ) : (
+                                    <StatusBadge tone='success'>
+                                      健康
+                                    </StatusBadge>
+                                  )}
+                                  {row.warningTags.slice(0, 2).map((tag) => (
+                                    <span
+                                      key={tag}
+                                      className='rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground'
+                                    >
+                                      {tag}
+                                    </span>
+                                  ))}
+                                </div>
+                              </td>
+                              <td className='px-3 py-2.5 text-right'>
+                                <div className='flex justify-end gap-1'>
+                                  <Button
+                                    size='sm'
+                                    variant='ghost'
+                                    onClick={() => setAuditRow(row)}
+                                  >
+                                    穿透明细
+                                  </Button>
+                                  <Button
+                                    size='sm'
+                                    variant='ghost'
+                                    title={
+                                      row.isArchived ? '取消归档' : '标记归档'
+                                    }
+                                    onClick={() =>
+                                      void handleToggleArchive(row)
+                                    }
+                                  >
+                                    {row.isArchived ? (
+                                      <ArchiveRestoreIcon className='size-3.5' />
+                                    ) : (
+                                      <ArchiveIcon className='size-3.5 text-muted-foreground' />
+                                    )}
+                                  </Button>
+                                  <Button
+                                    size='sm'
+                                    variant='outline'
+                                    disabled={
+                                      simRunning ||
+                                      row.projectStatus === 'obsolete' ||
+                                      row.projectStatus === 'delivered'
+                                    }
+                                    title={
+                                      row.projectStatus === 'obsolete'
+                                        ? '废弃/无单项目不可运行 MRP'
+                                        : row.projectStatus === 'delivered'
+                                          ? '已完工/已交付项目不再需要 MRP'
+                                          : '对该项目 / 订单运行 MRP'
+                                    }
+                                    onClick={() => {
+                                      const scope = row.projectCode
+                                        ? 'project'
+                                        : 'sales_order';
+                                      const code =
+                                        row.projectCode ||
+                                        row.salesOrderCodes[0] ||
+                                        '';
+                                      setSimScope(scope);
+                                      setSimTargetCode(code);
+                                      void handleRunSimulation({
+                                        scope,
+                                        targetCode: code,
+                                      });
+                                    }}
+                                  >
+                                    <PlayIcon className='size-3' aria-hidden />
+                                    {simRunning &&
+                                    simRunningLabel ===
+                                      (row.projectCode ||
+                                        row.salesOrderCodes[0] ||
+                                        '')
+                                      ? '运行中…'
+                                      : '跑 MRP'}
+                                  </Button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
 
                   {/* 全量服务端翻页控件栏 */}
                   <div className='flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground'>
@@ -2784,79 +2826,81 @@ export default function MrpMarginCenterPage(): ReactElement {
                     </div>
                   </div>
                 </CardHeader>
-                <CardContent className='space-y-3 overflow-x-auto'>
-                  <table className='w-full text-left text-xs'>
-                    <thead className='border-b bg-muted/40 text-muted-foreground'>
-                      <tr>
-                        <th className='px-2 py-1.5'>来源</th>
-                        <th className='px-2 py-1.5'>关联项目 (WBS)</th>
-                        <th className='px-2 py-1.5'>母件编码 / 名称</th>
-                        <th className='px-2 py-1.5'>子件编码 / 名称</th>
-                        <th className='px-2 py-1.5 text-right'>单耗</th>
-                        <th className='px-2 py-1.5 text-right'>损耗率</th>
-                        <th className='px-2 py-1.5'>版本 / 属性</th>
-                      </tr>
-                    </thead>
-                    <tbody className='divide-y'>
-                      {(bomRelData?.rows ?? []).length === 0 ? (
+                <CardContent className='space-y-3'>
+                  <div className='max-h-[68vh] overflow-auto rounded-md border'>
+                    <table className='w-full min-w-[1160px] text-left text-xs'>
+                      <thead className='sticky top-0 z-10 border-b bg-muted text-muted-foreground'>
                         <tr>
-                          <td
-                            colSpan={7}
-                            className='px-3 py-6 text-center text-muted-foreground'
-                          >
-                            暂无匹配的母子件关联记录，可在下方直接录入并保存工程母子件关联。
-                          </td>
+                          <th className='px-2 py-1.5'>来源</th>
+                          <th className='px-2 py-1.5'>关联项目 (WBS)</th>
+                          <th className='px-2 py-1.5'>母件编码 / 名称</th>
+                          <th className='px-2 py-1.5'>子件编码 / 名称</th>
+                          <th className='px-2 py-1.5 text-right'>单耗</th>
+                          <th className='px-2 py-1.5 text-right'>损耗率</th>
+                          <th className='px-2 py-1.5'>版本 / 属性</th>
                         </tr>
-                      ) : (
-                        (bomRelData?.rows ?? []).map((rel) => (
-                          <tr key={rel.id} className='hover:bg-muted/30'>
-                            <td className='px-2 py-1.5'>
-                              <StatusBadge
-                                tone={
-                                  rel.source === 'engineering_snapshot'
-                                    ? 'info'
-                                    : 'neutral'
-                                }
-                              >
-                                {rel.source === 'engineering_snapshot'
-                                  ? '本地补录'
-                                  : 'YS BOM'}
-                              </StatusBadge>
-                            </td>
-                            <td className='px-2 py-1.5 font-mono text-[11px]'>
-                              {rel.projectCode || '通用标准'}
-                            </td>
-                            <td className='px-2 py-1.5'>
-                              <div className='font-medium'>
-                                {rel.parentCode}
-                              </div>
-                              <div className='max-w-44 truncate text-[11px] text-muted-foreground'>
-                                {rel.parentName}
-                              </div>
-                            </td>
-                            <td className='px-2 py-1.5'>
-                              <div className='font-medium'>
-                                {rel.componentCode}
-                              </div>
-                              <div className='max-w-48 truncate text-[11px] text-muted-foreground'>
-                                {rel.componentName}
-                              </div>
-                            </td>
-                            <td className='px-2 py-1.5 text-right font-medium'>
-                              {fmtNum(rel.unitQty)}
-                            </td>
-                            <td className='px-2 py-1.5 text-right'>
-                              {fmtPct(rel.scrapRate * 100)}
-                            </td>
-                            <td className='px-2 py-1.5 text-[11px] text-muted-foreground'>
-                              {rel.versionOrStatus}
-                              {rel.isVirtual ? ' · 虚拟件' : ''}
+                      </thead>
+                      <tbody className='divide-y'>
+                        {(bomRelData?.rows ?? []).length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={7}
+                              className='px-3 py-6 text-center text-muted-foreground'
+                            >
+                              暂无匹配的母子件关联记录，可在下方直接录入并保存工程母子件关联。
                             </td>
                           </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
+                        ) : (
+                          (bomRelData?.rows ?? []).map((rel) => (
+                            <tr key={rel.id} className='hover:bg-muted/30'>
+                              <td className='px-2 py-1.5'>
+                                <StatusBadge
+                                  tone={
+                                    rel.source === 'engineering_snapshot'
+                                      ? 'info'
+                                      : 'neutral'
+                                  }
+                                >
+                                  {rel.source === 'engineering_snapshot'
+                                    ? '本地补录'
+                                    : 'YS BOM'}
+                                </StatusBadge>
+                              </td>
+                              <td className='px-2 py-1.5 font-mono text-[11px]'>
+                                {rel.projectCode || '通用标准'}
+                              </td>
+                              <td className='px-2 py-1.5'>
+                                <div className='font-medium'>
+                                  {rel.parentCode}
+                                </div>
+                                <div className='max-w-44 truncate text-[11px] text-muted-foreground'>
+                                  {rel.parentName}
+                                </div>
+                              </td>
+                              <td className='px-2 py-1.5'>
+                                <div className='font-medium'>
+                                  {rel.componentCode}
+                                </div>
+                                <div className='max-w-48 truncate text-[11px] text-muted-foreground'>
+                                  {rel.componentName}
+                                </div>
+                              </td>
+                              <td className='px-2 py-1.5 text-right font-medium'>
+                                {fmtNum(rel.unitQty)}
+                              </td>
+                              <td className='px-2 py-1.5 text-right'>
+                                {fmtPct(rel.scrapRate * 100)}
+                              </td>
+                              <td className='px-2 py-1.5 text-[11px] text-muted-foreground'>
+                                {rel.versionOrStatus}
+                                {rel.isVirtual ? ' · 虚拟件' : ''}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                   {(bomRelData?.totalPages ?? 1) > 1 && (
                     <div className='flex items-center justify-between border-t pt-2 text-xs text-muted-foreground'>
                       <span>
@@ -3430,6 +3474,7 @@ export default function MrpMarginCenterPage(): ReactElement {
 
           <MrpDemandSourceDialog
             target={demandSourceTarget}
+            runId={activeRunDetail?.run.id}
             runCode={activeRunDetail?.run.runCode}
             onClose={() => setDemandSourceTarget(null)}
           />

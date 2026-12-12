@@ -6,6 +6,7 @@ import type {
   RepositoryPolicy,
   RepositoryRecord,
 } from '@nocobase/db';
+import { scheduleGrossMarginRefresh } from './gross-margin-analytics.js';
 import { scheduleMrpCacheRefresh } from './mrp-cache.js';
 import {
   getCapabilityUnit,
@@ -1645,14 +1646,71 @@ async function syncInventoryCostFromUpstream(params: {
   const batchSize = Math.min(50, settings.pageSize);
   const currentBackfillDone = toBool(unitCfg.backfillDone);
   const savedBackfillPage = Math.max(1, unitCfg.backfillNextPage || 1);
-  const isBackfillPhase = reqMode === 'full' || !currentBackfillDone;
+  const forceFullReconcile =
+    reqMode === 'full' ||
+    customExtraParams.fullReconcile === true ||
+    customExtraParams.fullReconcile === 'true';
+  const isBackfillPhase = forceFullReconcile || !currentBackfillDone;
   const startPage =
-    reqMode === 'full' || reqMode === 'range'
+    forceFullReconcile || reqMode === 'range'
       ? 1
       : isBackfillPhase
         ? savedBackfillPage
         : 1;
   const endPage = startPage + maxPages - 1;
+
+  // OPT-05：日常增量模式仅针对「水位线之后有变动」或「当月有出入库流水」的物料批次拉取存货成本；
+  // 首次回填或月末结账全量对账 (reqMode='full' / fullReconcile=true) 才遍历全部 9,969 批现存量。
+  let incrementalStockCandidates: YsRecordRow[] | null = null;
+  if (!isBackfillPhase && reqMode === 'incremental') {
+    const currentYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const toDateMs = (v: unknown): number | null => {
+      if (v instanceof Date) return v.getTime();
+      if (typeof v === 'string' || typeof v === 'number') {
+        const ms = new Date(v).getTime();
+        return Number.isFinite(ms) ? ms : null;
+      }
+      return null;
+    };
+    const sinceMs = toDateMs(prevWm?.syncedAt);
+    const [allStocks, matOuts, purIns, saleOuts] = await Promise.all([
+      recRepo.findMany({
+        filter: { unitKey: 'scm_current_stock' },
+        sort: (s) => s.field('id').asc(),
+        limit: 20_000,
+      }),
+      recRepo.findMany({
+        filter: { unitKey: 'scm_material_out' },
+        limit: 30_000,
+      }),
+      recRepo.findMany({
+        filter: { unitKey: 'scm_purchase_in' },
+        limit: 30_000,
+      }),
+      recRepo.findMany({
+        filter: { unitKey: 'scm_sales_out' },
+        limit: 30_000,
+      }),
+    ]);
+    const activeMats = new Set<string>();
+    for (const r of [...matOuts, ...purIns, ...saleOuts]) {
+      const mat = (r.materialCode || '').trim();
+      if (!mat) continue;
+      const d = (r.docDate || '').slice(0, 7);
+      if (d === currentYm) {
+        activeMats.add(mat);
+      }
+    }
+    incrementalStockCandidates = allStocks.filter((s) => {
+      const mat = (s.materialCode || '').trim();
+      if (mat && activeMats.has(mat)) return true;
+      const syncedMs = toDateMs(s.syncedAt);
+      if (sinceMs !== null && syncedMs !== null && syncedMs >= sinceMs) {
+        return true;
+      }
+      return false;
+    });
+  }
 
   let page = startPage;
   let lastCompletedPage = startPage - 1;
@@ -1664,12 +1722,18 @@ async function syncInventoryCostFromUpstream(params: {
   let skippedPagesCount = 0;
 
   while (page <= endPage) {
-    const stockSlice = await recRepo.findMany({
-      filter: { unitKey: 'scm_current_stock' },
-      sort: (s) => s.field('id').asc(),
-      offset: (page - 1) * batchSize,
-      limit: batchSize,
-    });
+    const stockSlice =
+      incrementalStockCandidates !== null
+        ? incrementalStockCandidates.slice(
+            (page - 1) * batchSize,
+            page * batchSize,
+          )
+        : await recRepo.findMany({
+            filter: { unitKey: 'scm_current_stock' },
+            sort: (s) => s.field('id').asc(),
+            offset: (page - 1) * batchSize,
+            limit: batchSize,
+          });
 
     if (stockSlice.length === 0) {
       reachedEnd = true;
@@ -2307,6 +2371,7 @@ export async function syncYsCapabilityUnit(
     let skippedPagesCount = 0;
     let latestPubts = '';
     let remoteTotal = unitCfg.remoteTotal ?? 0;
+    const touchedProjectCodes = new Set<string>();
 
     while (isMonthlySliceBackfill ? pagesUsed < maxPages : page <= endPage) {
       pagesUsed += 1;
@@ -2514,6 +2579,13 @@ export async function syncYsCapabilityUnit(
       if (normalized.maxPubts > latestPubts) {
         latestPubts = normalized.maxPubts;
       }
+      for (const nr of normalized.rows) {
+        const pCode = (
+          nr.projectCode ||
+          (unit.unitKey === 'master_project' ? nr.docCode : '')
+        ).trim();
+        if (pCode) touchedProjectCodes.add(pCode);
+      }
 
       const { inserted, updated, skippedRows } = await upsertNormalizedRows(
         conn,
@@ -2711,6 +2783,12 @@ export async function syncYsCapabilityUnit(
       });
     }
 
+    const projectScopedUnits = new Set([
+      'master_project',
+      'sales_order',
+      'scm_material_out',
+      'mfg_subcontract_order',
+    ]);
     if (
       [
         'master_project',
@@ -2725,7 +2803,18 @@ export async function syncYsCapabilityUnit(
         'fin_inventory_cost',
       ].includes(unit.unitKey)
     ) {
-      scheduleMrpCacheRefresh(database, unit.unitKey);
+      if (
+        projectScopedUnits.has(unit.unitKey) &&
+        touchedProjectCodes.size > 0 &&
+        touchedProjectCodes.size <= 500
+      ) {
+        scheduleMrpCacheRefresh(database, unit.unitKey, [
+          ...touchedProjectCodes,
+        ]);
+      } else {
+        scheduleMrpCacheRefresh(database, unit.unitKey);
+      }
+      scheduleGrossMarginRefresh(database);
     }
 
     return {
@@ -4831,8 +4920,129 @@ function serializeBgJob(
   };
 }
 
+interface SyncYsBackfillJobRow {
+  readonly id: string;
+  readonly status: string;
+  readonly mode: string;
+  readonly scope: string;
+  readonly round: number;
+  readonly pagesPerCycle: number;
+  readonly currentUnitKey: string | null;
+  readonly currentUnitTitle: string | null;
+  readonly totalFetched: number;
+  readonly totalInserted: number;
+  readonly totalUpdated: number;
+  readonly totalSkippedRows: number;
+  readonly message: string;
+  readonly snapshotJson: string;
+  readonly heartbeatAt: Date;
+  readonly startedAt: Date;
+  readonly finishedAt: Date | null;
+  readonly updatedAt: Date;
+}
+
+async function persistBgJobToDb(
+  database: DatabaseManager,
+  job: InternalBgJob,
+): Promise<void> {
+  try {
+    const repo = database
+      .connection()
+      .repository<SyncYsBackfillJobRow>('syncYsBackfillJobs');
+    const snap = serializeBgJob(job);
+    const now = new Date();
+    const values: SyncYsBackfillJobRow = {
+      id: job.jobId,
+      status: job.status,
+      mode: job.mode,
+      scope: job.scope,
+      round: job.round,
+      pagesPerCycle: job.pagesPerCycle,
+      currentUnitKey: job.currentUnitKey,
+      currentUnitTitle: job.currentUnitTitle,
+      totalFetched: job.totalFetched,
+      totalInserted: job.totalInserted,
+      totalUpdated: job.totalUpdated,
+      totalSkippedRows: job.totalSkippedRows,
+      message: job.message,
+      snapshotJson: JSON.stringify(snap),
+      heartbeatAt: now,
+      startedAt: new Date(job.startedAt),
+      finishedAt: job.finishedAt ? new Date(job.finishedAt) : null,
+      updatedAt: now,
+    };
+    const existing = await repo.findOne({ filter: { id: job.jobId } });
+    if (existing) {
+      const { id: _id, ...updateValues } = values;
+      await repo.updateOne({
+        filter: { id: job.jobId },
+        values: updateValues,
+      });
+    } else {
+      await repo.createOne({ values });
+    }
+  } catch {
+    // non-fatal if table not yet migrated in isolated unit test
+  }
+}
+
 export function getYsBackgroundSyncJob(): YsBackgroundSyncJobSnapshot {
   return serializeBgJob(activeBgJob);
+}
+
+/**
+ * 优先返回内存运行态；若服务重启导致内存态丢失，则从 PostgreSQL `syncYsBackfillJobs` 恢复最新任务快照，
+ * 并将重启前遗留的 `running` 孤儿任务标记为 `cancelled`（所有单表页码断点均已落库，可一键续跑）。
+ */
+export async function getYsBackgroundSyncJobPersisted(
+  database: DatabaseManager,
+): Promise<YsBackgroundSyncJobSnapshot> {
+  if (activeBgJob) {
+    return serializeBgJob(activeBgJob);
+  }
+  try {
+    const repo = database
+      .connection()
+      .repository<SyncYsBackfillJobRow>('syncYsBackfillJobs');
+    const rows = await repo.findMany({
+      sort: (s) => s.field('updatedAt').desc(),
+      limit: 1,
+    });
+    const latest = rows[0];
+    if (!latest) return serializeBgJob(null);
+    const parsed = JSON.parse(
+      latest.snapshotJson,
+    ) as YsBackgroundSyncJobSnapshot;
+    if (latest.status === 'running') {
+      const nowIso = new Date().toISOString();
+      const recoveredMsg = `上次后台任务在服务重启前中断（停在【${latest.currentUnitTitle ?? '队列中'}】，第 ${latest.round} 轮）；所有单表页码断点已保存在数据库，点击「后台持续回填」即可无损续跑。`;
+      const recovered: YsBackgroundSyncJobSnapshot = {
+        ...parsed,
+        status: 'cancelled',
+        currentUnitKey: null,
+        currentUnitTitle: null,
+        finishedAt: nowIso,
+        updatedAt: nowIso,
+        message: recoveredMsg,
+      };
+      await repo.updateOne({
+        filter: { id: latest.id },
+        values: {
+          status: 'cancelled',
+          currentUnitKey: null,
+          currentUnitTitle: null,
+          finishedAt: new Date(nowIso),
+          updatedAt: new Date(nowIso),
+          message: recoveredMsg,
+          snapshotJson: JSON.stringify(recovered),
+        },
+      });
+      return recovered;
+    }
+    return parsed;
+  } catch {
+    return serializeBgJob(null);
+  }
 }
 
 export function cancelYsBackgroundSyncJob(): YsBackgroundSyncJobSnapshot {
@@ -4957,6 +5167,7 @@ export async function startYsBackgroundSyncJob(
     unitProgressMap,
   };
   activeBgJob = job;
+  await persistBgJobToDb(database, job);
 
   if (sortedUnits.length === 0) {
     return serializeBgJob(job);
@@ -5073,6 +5284,7 @@ export async function startYsBackgroundSyncJob(
             });
           }
           job.updatedAt = new Date().toISOString();
+          await persistBgJobToDb(database, job);
         }
 
         // 每轮结束后执行一次跨表数据健康度校验
@@ -5098,6 +5310,7 @@ export async function startYsBackgroundSyncJob(
       job.message = job.cancelRequested
         ? `任务已手动停止（共执行 ${job.round} 轮，已完成 ${job.completedKeys.size}/${job.targetUnitKeys.length} 表，累计拉取 ${job.totalFetched} 条，所有断点已保存可随时续拉）。`
         : `后台任务已结束（共执行 ${job.round} 轮，已完成 ${job.completedKeys.size}/${job.targetUnitKeys.length} 表，自动跳过异常 ${job.failedKeys.size} 表，累计拉取 ${job.totalFetched} 条 / 新增 ${job.totalInserted} / 更新 ${job.totalUpdated}）。`;
+      await persistBgJobToDb(database, job);
     }
   };
 

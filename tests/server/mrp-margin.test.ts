@@ -6,6 +6,7 @@ import {
   signIn,
 } from '@nocobase/app-plugin-authentication/testing';
 import { databaseManagerToken } from '@nocobase/db';
+import { refreshMrpProjectMarginsCache } from '../../server/services/mrp-cache.js';
 import { createStandaloneServer } from '../../server/standalone.js';
 
 process.env.APP_PUBLIC_ORIGIN = 'http://localhost';
@@ -185,6 +186,7 @@ test('MRP net requirement explosion, MOQ obsolescence risk, soft reservations, B
         oriTaxUnitPrice: 678,
         taxRate: 13,
       }),
+      isMock: true,
       syncedAt: now,
     },
   });
@@ -439,4 +441,81 @@ test('MRP net requirement explosion, MOQ obsolescence risk, soft reservations, B
   expect(overviewBytes[0]).toBe(0xef);
   expect(overviewBytes[1]).toBe(0xbb);
   expect(overviewBytes[2]).toBe(0xbf);
+
+  // 7. OPT-03: 100% material demand sources CSV export (no 40-item truncation)
+  const sensorItem = simJson.data.purchaseSuggestions.find(
+    (s) => s.materialCode === 'SENSOR-DED',
+  );
+  expect(sensorItem).toBeDefined();
+  const exportSourcesResp = await admin.fetch(
+    `/mrp/runs/${simJson.data.run.id}/materials/SENSOR-DED/sources/export`,
+  );
+  expect(exportSourcesResp.status).toBe(200);
+  const sourcesBytes = new Uint8Array(await exportSourcesResp.arrayBuffer());
+  expect(sourcesBytes[0]).toBe(0xef);
+  expect(sourcesBytes[1]).toBe(0xbb);
+  expect(sourcesBytes[2]).toBe(0xbf);
+  const sourcesText = new TextDecoder().decode(sourcesBytes);
+  expect(sourcesText).toContain('SENSOR-DED');
+  expect(sourcesText).toContain('XSDD-MRP-001');
+
+  // 8. OPT-01 (Plan A) & OPT-04: project without BOM has null Stage 1/2 margins (never fake 92%),
+  //    and localized incremental cache refresh updates only the specified projectCodes
+  await recRepo.createOne({
+    values: {
+      id: 'test-so-nobom-1',
+      domainGroup: 'sales',
+      unitKey: 'sales_order',
+      rowUid: 'sales_order::so-nobom-1::0',
+      docId: 'so-nobom-1',
+      docCode: 'XSDD-NOBOM-001',
+      docDate: '2026-12-02',
+      projectCode: 'PRJ-NO-BOM-001',
+      partnerName: '无BOM测试客户',
+      materialCode: 'CUSTOM-NOBOM-999',
+      materialName: '定制无BOM设备',
+      qty: 1,
+      amount: 11300,
+      status: 'approved',
+      rawPayload: JSON.stringify({
+        code: 'XSDD-NOBOM-001',
+        qty: 1,
+        sendQty: 0,
+        oriSum: 11300,
+        taxRate: 13,
+      }),
+      isMock: true,
+      syncedAt: now,
+    },
+  });
+  await refreshMrpProjectMarginsCache(db);
+  const incRes = await refreshMrpProjectMarginsCache(db, {
+    projectCodes: ['PRJ-MRP-001'],
+  });
+  expect(incRes.incremental).toBe(true);
+  expect(incRes.rowCount).toBe(1);
+
+  const noBomOverviewResp = await admin.fetch(
+    '/mrp/overview?search=PRJ-NO-BOM-001&includeObsolete=true',
+  );
+  expect(noBomOverviewResp.status).toBe(200);
+  const noBomJson = (await noBomOverviewResp.json()) as {
+    data: {
+      rows: Array<{
+        projectCode: string | null;
+        hasBom: boolean;
+        stage1MarginPct: number | null;
+        stage2BookMarginPct: number | null;
+        stage2RiskMarginPct: number | null;
+      }>;
+    };
+  };
+  const noBomRow = noBomJson.data.rows.find(
+    (r) => r.projectCode === 'PRJ-NO-BOM-001',
+  );
+  expect(noBomRow).toBeDefined();
+  expect(noBomRow?.hasBom).toBe(false);
+  expect(noBomRow?.stage1MarginPct).toBeNull();
+  expect(noBomRow?.stage2BookMarginPct).toBeNull();
+  expect(noBomRow?.stage2RiskMarginPct).toBeNull();
 });

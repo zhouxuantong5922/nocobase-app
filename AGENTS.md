@@ -139,7 +139,7 @@ Standard Repository writes require an operation key through the registered submi
 | [.agents/rules/shell.md](.agents/rules/shell.md)                       | Changing layouts, the header, sidebar, breadcrumbs, the account menu or loading indicators                   |
 | [.agents/rules/build-and-deploy.md](.agents/rules/build-and-deploy.md) | Changing the build, packing a deployment, the Docker image, `CDN_BASE_URL`, or building for another platform |
 | [.agents/rules/devlogs.md](.agents/rules/devlogs.md)                   | Recording daily requirement-to-implementation devlogs in `docs/devlogs/YYYY-MM-DD.md`                        |
-| [.agents/rules/devlogs.md](.agents/rules/devlogs.md)                   | Recording daily requirement-to-implementation devlogs in `docs/devlogs/YYYY-MM-DD.md`                         |
+| [.agents/rules/token-efficiency.md](.agents/rules/token-efficiency.md) | Token 与执行效率约束（禁盲扫、先对齐再编码、精简工具输出、增量编辑、极简答复，所有任务必守）                 |
 
 ## Visible and manageable role assignments
 

@@ -31,12 +31,18 @@ import {
   triggerYsSync,
 } from '../services/sync-ys.js';
 import {
+  downloadYsJoinExportPartCsv,
+  listYsJoinExportPresets,
+  previewYsJoinExport,
+  type JoinExportPresetKey,
+} from '../services/ys-join-export.js';
+import {
   batchUpdateYsUnitsAutoSync,
   cancelYsBackgroundSyncJob,
   exportYsAnomaliesCsv,
   exportYsLogsCsv,
   exportYsSyncedRecordsCsv,
-  getYsBackgroundSyncJob,
+  getYsBackgroundSyncJobPersisted,
   getYsCatalogOverview,
   getYsSyncSettings,
   getYsUnitFieldCatalog,
@@ -1587,7 +1593,7 @@ export const syncApiRoutes: AppApiRouteContribution<Application> =
           'read',
           'sync',
         );
-        const data = getYsBackgroundSyncJob();
+        const data = await getYsBackgroundSyncJobPersisted(database);
         return context.json({ data });
       },
     );
@@ -1652,6 +1658,134 @@ export const syncApiRoutes: AppApiRouteContribution<Application> =
         );
         const data = cancelYsBackgroundSyncJob();
         return context.json({ data });
+      },
+    );
+
+    // ==================== 组合关联分卷导出（销售订单×BOM 等多表联查） ====================
+    const parsePresetKey = (raw: string | undefined): JoinExportPresetKey => {
+      if (
+        raw === 'sales_order_bom' ||
+        raw === 'sales_order_project_cost' ||
+        raw === 'purchase_order_vendor_cost' ||
+        raw === 'production_order_bom'
+      ) {
+        return raw;
+      }
+      return 'sales_order_bom';
+    };
+
+    syncRouter.get(
+      '/join-export/presets',
+      describeRoute({
+        tags: ['SyncYS'],
+        summary: 'List supported multi-table join export presets',
+        operationId: 'syncYsJoinExportPresets',
+        security: [...PERSON_OR_RUN_SECURITY],
+        responses: {
+          '200': dataResponse(z.unknown()),
+          ...apiErrorResponses,
+        },
+      }),
+      async (context) => {
+        await requireCollectionPolicy(
+          context,
+          authorization,
+          'syncYsRecords',
+          'read',
+          'sync',
+        );
+        return context.json({ data: listYsJoinExportPresets() });
+      },
+    );
+
+    syncRouter.post(
+      '/join-export/preview',
+      describeRoute({
+        tags: ['SyncYS'],
+        summary:
+          'Estimate matched rows and <50k-row split parts for a multi-table join export',
+        operationId: 'syncYsJoinExportPreview',
+        security: [...PERSON_OR_RUN_SECURITY],
+        responses: {
+          '200': dataResponse(z.unknown()),
+          ...apiErrorResponses,
+        },
+      }),
+      apiValidator(
+        'json',
+        z.object({
+          preset: z.string(),
+          dateFrom: z.string().optional(),
+          dateTo: z.string().optional(),
+          projectCode: z.string().optional(),
+          search: z.string().optional(),
+          joinMode: z.enum(['left', 'inner']).optional(),
+          partSize: z.number().int().min(1000).max(49000).optional(),
+        }),
+      ),
+      async (context) => {
+        await requireCollectionPolicy(
+          context,
+          authorization,
+          'syncYsRecords',
+          'read',
+          'sync',
+        );
+        const body = context.req.valid('json');
+        const data = await previewYsJoinExport(database, {
+          preset: parsePresetKey(body.preset),
+          dateFrom: body.dateFrom,
+          dateTo: body.dateTo,
+          projectCode: body.projectCode,
+          search: body.search,
+          joinMode: body.joinMode,
+          partSize: body.partSize,
+        });
+        return context.json({ data });
+      },
+    );
+
+    syncRouter.get(
+      '/join-export/download',
+      describeRoute({
+        tags: ['SyncYS'],
+        summary:
+          'Download one <50k-row UTF-8 BOM CSV part of a multi-table join export',
+        operationId: 'syncYsJoinExportDownload',
+        security: [...PERSON_OR_RUN_SECURITY],
+        responses: {
+          '200': { description: 'UTF-8 BOM CSV file stream' },
+          ...apiErrorResponses,
+        },
+      }),
+      async (context) => {
+        await requireCollectionPolicy(
+          context,
+          authorization,
+          'syncYsRecords',
+          'read',
+          'sync',
+        );
+        const result = await downloadYsJoinExportPartCsv(database, {
+          preset: parsePresetKey(context.req.query('preset')),
+          dateFrom: context.req.query('dateFrom') || undefined,
+          dateTo: context.req.query('dateTo') || undefined,
+          projectCode: context.req.query('projectCode') || undefined,
+          search: context.req.query('search') || undefined,
+          joinMode:
+            context.req.query('joinMode') === 'inner' ? 'inner' : 'left',
+          partSize: Number(context.req.query('partSize')) || 45_000,
+          part: Number(context.req.query('part')) || 1,
+        });
+        return new Response(result.csv, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': `attachment; filename="${result.filename}"`,
+            'X-Export-Count': String(result.count),
+            'X-Total-Rows': String(result.totalRows),
+          },
+        });
       },
     );
 

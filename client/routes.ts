@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   Bot,
   Calculator,
   Database,
@@ -9,6 +10,7 @@ import {
   Home,
   LayoutDashboard,
   ShieldCheck,
+  TrendingUp,
   Workflow,
 } from 'lucide-react';
 import databaseExplorerRoutes from './pages/settings/database-explorer/routes.js';
@@ -71,6 +73,23 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     children: [
       {
         auth: 'required',
+        authz: {
+          resource: { type: 'page', id: 'cockpit/view' },
+          action: 'access',
+        },
+        componentLoader: () => import('./pages/gross-margin/index.js'),
+        name: 'grossMargin',
+        navigation: {
+          title: 'navigation.grossMargin',
+          icon: TrendingUp,
+          order: 5,
+        },
+        breadcrumb: { title: 'navigation.grossMargin' },
+        presentation: { kind: 'child-page' },
+        path: 'gross-margin',
+      },
+      {
+        auth: 'required',
         authz: { resource: { type: 'page', id: 'sync/ys' }, action: 'access' },
         componentLoader: () => import('./pages/mrp/index.js'),
         name: 'mrpCenter',
@@ -82,6 +101,23 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
         breadcrumb: { title: 'navigation.mrpCenter' },
         presentation: { kind: 'child-page' },
         path: 'mrp',
+      },
+      {
+        auth: 'required',
+        authz: {
+          resource: { type: 'page', id: 'cockpit/view' },
+          action: 'access',
+        },
+        componentLoader: () => import('./pages/analytics/index.js'),
+        name: 'analyticsCenter',
+        navigation: {
+          title: 'navigation.analyticsCenter',
+          icon: BarChart3,
+          order: 20,
+        },
+        breadcrumb: { title: 'navigation.analyticsCenter' },
+        presentation: { kind: 'child-page' },
+        path: 'analytics',
       },
     ],
   },

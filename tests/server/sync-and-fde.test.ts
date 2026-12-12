@@ -569,4 +569,43 @@ test('YS 60-API catalog, dev-sync switch, org role mapping, upstream/downstream 
   expect(unreadResp.status).toBe(200);
   const unreadJson = (await unreadResp.json()) as { data: { count: number } };
   expect(unreadJson.data.count).toBeGreaterThanOrEqual(1);
+
+  // Verify multi-table join export presets, range preview, and <50k-row UTF-8 BOM CSV part download
+  const presetsResp = await admin.fetch('/sync/join-export/presets');
+  expect(presetsResp.status).toBe(200);
+  const presetsJson = (await presetsResp.json()) as {
+    data: Array<{ key: string; columnCount: number }>;
+  };
+  expect(presetsJson.data.length).toBeGreaterThanOrEqual(4);
+  expect(
+    presetsJson.data.find((p) => p.key === 'sales_order_bom')?.columnCount,
+  ).toBe(71);
+
+  const previewResp = await admin.fetch('/sync/join-export/preview', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://localhost' },
+    body: JSON.stringify({
+      preset: 'sales_order_bom',
+      joinMode: 'left',
+      partSize: 45000,
+    }),
+  });
+  expect(previewResp.status).toBe(200);
+  const previewJson = (await previewResp.json()) as {
+    data: { totalRows: number; totalParts: number; columnCount: number };
+  };
+  expect(previewJson.data.columnCount).toBe(71);
+  expect(previewJson.data.totalParts).toBeGreaterThanOrEqual(1);
+
+  const joinCsvResp = await admin.fetch(
+    '/sync/join-export/download?preset=sales_order_bom&joinMode=left&partSize=45000&part=1',
+  );
+  expect(joinCsvResp.status).toBe(200);
+  const joinBytes = new Uint8Array(await joinCsvResp.arrayBuffer());
+  expect(joinBytes[0]).toBe(0xef);
+  expect(joinBytes[1]).toBe(0xbb);
+  expect(joinBytes[2]).toBe(0xbf);
+  const joinText = new TextDecoder().decode(joinBytes);
+  expect(joinText).toContain('累计预收款开票金额');
+  expect(joinText).toContain('BOM匹配方式');
 });

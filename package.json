@@ -216,6 +216,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "test:pg": "bash -lc 'set -a; [ -f .env ] && source .env; set +a; POSTGRES_HOST=${POSTGRES_HOST:-${DB_HOST:-127.0.0.1}} POSTGRES_PORT=${POSTGRES_PORT:-${DB_PORT:-5432}} POSTGRES_USER=${POSTGRES_USER:-${DB_USERNAME:-postgres}} POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-${DB_PASSWORD:-}} POSTGRES_DATABASE=${POSTGRES_DATABASE:-${DB_DATABASE:-postgres}} NOCOBASE_TEST_DB_DIALECT=postgres pnpm exec vitest run tests/server/sync-and-fde.test.ts tests/server/mrp-margin.test.ts --reporter=dot'",
     "test:e2e": "playwright test --pass-with-no-tests",
     "check:packages": "node scripts/check-packages.mjs"
   },

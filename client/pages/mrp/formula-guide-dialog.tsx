@@ -1,6 +1,7 @@
 import {
   BookOpenIcon,
   CalculatorIcon,
+  DownloadIcon,
   ExternalLinkIcon,
   LayersIcon,
   ShieldAlertIcon,
@@ -874,6 +875,7 @@ export interface MrpDemandSourceTarget {
   readonly purchaseUnitPrice: number;
   readonly sourceParents: readonly string[];
   readonly demandSources?: readonly MrpDemandSourceEntry[];
+  readonly totalDemandSourceCount?: number;
 }
 
 const SOURCE_TYPE_LABEL: Readonly<
@@ -889,10 +891,12 @@ const SOURCE_TYPE_LABEL: Readonly<
 
 export function MrpDemandSourceDialog({
   target,
+  runId,
   runCode,
   onClose,
 }: {
   readonly target: MrpDemandSourceTarget | null;
+  readonly runId?: string;
   readonly runCode?: string;
   readonly onClose: () => void;
 }): ReactElement {
@@ -909,6 +913,7 @@ export function MrpDemandSourceDialog({
         <MrpDemandSourceDialogBody
           key={`${runCode ?? ''}-${target.materialCode}`}
           target={target}
+          runId={runId}
           runCode={runCode}
           onClose={onClose}
         />
@@ -919,10 +924,12 @@ export function MrpDemandSourceDialog({
 
 function MrpDemandSourceDialogBody({
   target,
+  runId,
   runCode,
   onClose,
 }: {
   readonly target: MrpDemandSourceTarget;
+  readonly runId?: string;
   readonly runCode?: string;
   readonly onClose: () => void;
 }): ReactElement {
@@ -970,17 +977,36 @@ function MrpDemandSourceDialogBody({
               {target.grossRequirement.toLocaleString('zh-CN')}
             </DialogDescription>
           </div>
-          <Button
-            size='sm'
-            variant='outline'
-            onClick={() => {
-              onClose();
-              void navigate('/sync?tab=records&unit=scm_stock_current');
-            }}
-          >
-            <ExternalLinkIcon className='size-3.5' aria-hidden />
-            前往 YS 台账查现存量
-          </Button>
+          <div className='flex flex-wrap items-center gap-1.5'>
+            {runId && (
+              <Button
+                size='sm'
+                variant='outline'
+                onClick={() => {
+                  const link = document.createElement('a');
+                  link.href = `/api/mrp/runs/${encodeURIComponent(runId)}/materials/${encodeURIComponent(target.materialCode)}/sources/export`;
+                  link.download = '';
+                  document.body.appendChild(link);
+                  link.click();
+                  document.body.removeChild(link);
+                }}
+              >
+                <DownloadIcon className='size-3.5' aria-hidden />
+                导出全部源单 CSV (100%对账)
+              </Button>
+            )}
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => {
+                onClose();
+                void navigate('/sync?tab=records&unit=scm_stock_current');
+              }}
+            >
+              <ExternalLinkIcon className='size-3.5' aria-hidden />
+              前往 YS 台账查现存量
+            </Button>
+          </div>
         </div>
       </DialogHeader>
 
@@ -1046,16 +1072,54 @@ function MrpDemandSourceDialogBody({
         {/* 检索与汇总核对栏 */}
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div className='text-muted-foreground'>
-            共追溯到{' '}
-            <strong className='text-foreground'>{allSources.length}</strong>{' '}
-            条主要源单明细（合计{' '}
-            <strong className='text-foreground'>
-              {listedQtySum.toLocaleString('zh-CN')}
-            </strong>
-            {remainingOtherQty > 0.001
-              ? `；其余小额长尾来源合计 ${remainingOtherQty.toLocaleString('zh-CN')}，已一并计入总毛需求`
-              : '，与总毛需求 100% 吻合'}
-            ）
+            {(() => {
+              const totalCnt = Math.max(
+                allSources.length,
+                target.totalDemandSourceCount ?? allSources.length,
+              );
+              const foldedCnt = Math.max(0, totalCnt - allSources.length);
+              const coveragePct =
+                target.grossRequirement > 0
+                  ? Math.min(
+                      100,
+                      (listedQtySum / target.grossRequirement) * 100,
+                    ).toFixed(1)
+                  : '100.0';
+              if (foldedCnt > 0 || remainingOtherQty > 0.001) {
+                return (
+                  <>
+                    已展示前{' '}
+                    <strong className='text-foreground'>
+                      {allSources.length}
+                    </strong>{' '}
+                    笔（合计{' '}
+                    <strong className='text-foreground'>
+                      {listedQtySum.toLocaleString('zh-CN')}
+                    </strong>
+                    ，占总需求{' '}
+                    <strong className='text-foreground'>{coveragePct}%</strong>
+                    ），
+                    {foldedCnt > 0
+                      ? `其余 ${foldedCnt} 笔已折叠`
+                      : `其余长尾合计 ${remainingOtherQty.toLocaleString('zh-CN')}`}
+                    ；点击右上角「导出全部源单 CSV」可 100% 对平。
+                  </>
+                );
+              }
+              return (
+                <>
+                  共追溯到{' '}
+                  <strong className='text-foreground'>
+                    {allSources.length}
+                  </strong>{' '}
+                  条源单明细（合计{' '}
+                  <strong className='text-foreground'>
+                    {listedQtySum.toLocaleString('zh-CN')}
+                  </strong>
+                  ，与总毛需求 100% 吻合）
+                </>
+              );
+            })()}
           </div>
           <input
             type='text'

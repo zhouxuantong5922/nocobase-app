@@ -30,6 +30,7 @@ import {
   createSoftReservation,
   deleteMrpPolicy,
   exportMarginOverviewCsv,
+  exportMrpMaterialSourcesCsv,
   exportMrpRunSuggestionsCsv,
   getMrpMarginOverview,
   getMrpSimulationRunById,
@@ -324,6 +325,42 @@ export const mrpApiRoutes: AppApiRouteContribution<Application> =
         const result = await exportMrpRunSuggestionsCsv(
           database,
           c.req.param('id'),
+        );
+        if (!result) {
+          throw new ApiError({
+            status: 'NOT_FOUND',
+            reason: 'MRP_RESOURCE_NOT_FOUND',
+            domain: 'mrp',
+            message: '未找到指定的 MRP 模拟批次。',
+          });
+        }
+        return new Response(result.csv, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': `attachment; filename="${result.filename}"`,
+            'X-Export-Count': String(result.count),
+          },
+        });
+      },
+    );
+
+    router.get(
+      '/mrp/runs/:id/materials/:materialCode/sources/export',
+      describeRoute({
+        summary: '导出指定模拟批次中某物料 100% 全部毛需求源单 CSV (UTF-8 BOM)',
+        tags: ['MRP & Margin'],
+        responses: {
+          '200': { description: 'UTF-8 BOM CSV 文件流' },
+          ...apiErrorResponses,
+        },
+      }),
+      async (c) => {
+        await requireCollectionPolicy(c, authz, 'syncYsRecords', 'read', 'mrp');
+        const result = await exportMrpMaterialSourcesCsv(
+          database,
+          c.req.param('id'),
+          c.req.param('materialCode'),
         );
         if (!result) {
           throw new ApiError({

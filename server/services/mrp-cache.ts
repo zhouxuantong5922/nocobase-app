@@ -108,6 +108,8 @@ function unwrapZhName(v: unknown): string {
 let isRefreshing = false;
 let pendingDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let lastRefreshDurationMs = 0;
+let pendingFullRefresh = false;
+const pendingProjectCodes = new Set<string>();
 
 export function getMrpCacheRuntimeState() {
   return {
@@ -117,36 +119,59 @@ export function getMrpCacheRuntimeState() {
 }
 
 /**
- * 后台异步防抖触发 MRP 预汇聚缓存刷新（YS 数据同步完成后自动调用，不阻塞导入请求）
+ * 后台异步防抖触发 MRP 预汇聚缓存刷新（YS 数据同步完成后自动调用，不阻塞导入请求）。
+ * 传入 projectCodes 时执行局部增量重算，未传时执行全量重算。
  */
 export function scheduleMrpCacheRefresh(
   database: DatabaseManager,
   _reason?: string,
+  projectCodes?: readonly string[],
 ): void {
+  if (projectCodes && projectCodes.length > 0) {
+    for (const code of projectCodes) {
+      const trimmed = code.trim();
+      if (trimmed) pendingProjectCodes.add(trimmed);
+    }
+  } else {
+    pendingFullRefresh = true;
+  }
   if (pendingDebounceTimer) {
     clearTimeout(pendingDebounceTimer);
   }
   pendingDebounceTimer = setTimeout(() => {
     pendingDebounceTimer = null;
-    void refreshMrpProjectMarginsCache(database).catch(() => {
+    const isFull = pendingFullRefresh || pendingProjectCodes.size === 0;
+    const codes = isFull ? undefined : [...pendingProjectCodes];
+    pendingFullRefresh = false;
+    pendingProjectCodes.clear();
+    void refreshMrpProjectMarginsCache(database, {
+      projectCodes: codes,
+    }).catch(() => {
       // background refresh errors are non-fatal
     });
   }, 1500);
 }
 
 /**
- * 以项目主档案 (master_project) 为锚点 + 未挂项目号销售订单，全量预汇聚每个项目的：
+ * 以项目主档案 (master_project) 为锚点 + 未挂项目号销售订单，预汇聚每个项目的：
  * - BOM 覆盖状态（WBS 项目 BOM + 成品 BOM + 本地工程快照）
  * - 废弃/无单识别（建档但无销售单且无领料/委外，或已停用）
  * - 三阶段毛利基础材料成本与实际领料/委外成本
+ * 支持传入 options.projectCodes 进行局部增量刷新（避免全量重算 2,065 个项目），
  * 同时完整保留用户已设置的「归档标记」(isArchived / archivedAt / archiveNote)。
  */
-export async function refreshMrpProjectMarginsCache(database: DatabaseManager) {
+export async function refreshMrpProjectMarginsCache(
+  database: DatabaseManager,
+  options?: {
+    readonly projectCodes?: readonly string[];
+  },
+) {
   if (isRefreshing) {
     return {
       skipped: true,
       rowCount: 0,
       durationMs: 0,
+      incremental: false,
     };
   }
   isRefreshing = true;
@@ -159,12 +184,17 @@ export async function refreshMrpProjectMarginsCache(database: DatabaseManager) {
     const policyRepo = conn.repository<PolicyLite>('mrpMaterialPolicies');
     const snapRepo = conn.repository<SnapshotLite>('mrpBomSnapshots');
 
+    const requestedCodes = new Set(
+      (options?.projectCodes ?? []).map((c) => c.trim()).filter(Boolean),
+    );
+    const existingCache = await cacheRepo.findMany({ limit: 20_000 });
+    const isIncremental = requestedCodes.size > 0 && existingCache.length > 0;
+
     const [
-      existingCache,
-      masterProjects,
-      salesRows,
-      matOutRows,
-      subRows,
+      rawMasterProjects,
+      rawSalesRows,
+      rawMatOutRows,
+      rawSubRows,
       stockRows,
       invCostRows,
       poRows,
@@ -172,7 +202,6 @@ export async function refreshMrpProjectMarginsCache(database: DatabaseManager) {
       policies,
       snapshots,
     ] = await Promise.all([
-      cacheRepo.findMany({ limit: 20_000 }),
       recRepo.findMany({
         filter: { unitKey: 'master_project' },
         limit: 10_000,
@@ -202,6 +231,31 @@ export async function refreshMrpProjectMarginsCache(database: DatabaseManager) {
       policyRepo.findMany({ limit: 5000 }),
       snapRepo.findMany({ limit: 500 }),
     ]);
+
+    const masterProjects = isIncremental
+      ? rawMasterProjects.filter((mp) => {
+          const code = (mp.projectCode || mp.docCode || '').trim();
+          return Boolean(code && requestedCodes.has(code));
+        })
+      : rawMasterProjects;
+    const salesRows = isIncremental
+      ? rawSalesRows.filter((s) => {
+          const code = (s.projectCode || '').trim();
+          return Boolean(code && requestedCodes.has(code));
+        })
+      : rawSalesRows;
+    const matOutRows = isIncremental
+      ? rawMatOutRows.filter((m) => {
+          const code = (m.projectCode || '').trim();
+          return Boolean(code && requestedCodes.has(code));
+        })
+      : rawMatOutRows;
+    const subRows = isIncremental
+      ? rawSubRows.filter((s) => {
+          const code = (s.projectCode || '').trim();
+          return Boolean(code && requestedCodes.has(code));
+        })
+      : rawSubRows;
 
     // Preserve archive flags
     const archiveByKey = new Map<
@@ -688,9 +742,12 @@ export async function refreshMrpProjectMarginsCache(database: DatabaseManager) {
         await cacheRepo.createOne({ values: row });
       }
     }
-    const staleIds = [...existingIds].filter((id) => !nextIds.has(id));
-    for (const staleId of staleIds) {
-      await cacheRepo.deleteMany({ filter: { id: staleId } });
+    // 仅全量刷新时清理已不存在的旧项目缓存行；局部增量刷新不删除未涉及项目
+    if (!isIncremental) {
+      const staleIds = [...existingIds].filter((id) => !nextIds.has(id));
+      for (const staleId of staleIds) {
+        await cacheRepo.deleteMany({ filter: { id: staleId } });
+      }
     }
 
     lastRefreshDurationMs = Date.now() - startedAt;
@@ -698,6 +755,7 @@ export async function refreshMrpProjectMarginsCache(database: DatabaseManager) {
       skipped: false,
       rowCount: cacheRows.length,
       durationMs: lastRefreshDurationMs,
+      incremental: isIncremental,
     };
   } finally {
     isRefreshing = false;

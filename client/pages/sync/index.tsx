@@ -50,6 +50,7 @@ import { Switch } from '#components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '#components/ui/tabs';
 import { Textarea } from '#components/ui/textarea';
 import { useListData } from '#hooks/use-list-data';
+import { YsJoinExportDialog } from './join-export-dialog.js';
 import { YsEngineeringTopologyView } from './topology-view.js';
 
 interface EffectiveSettings {
@@ -552,6 +553,7 @@ export default function SyncYsPage(): ReactElement {
 
   // 全局 / 批量手动拉取弹窗状态
   const [batchDialogOpen, setBatchDialogOpen] = useState(false);
+  const [joinExportOpen, setJoinExportOpen] = useState(false);
   const [batchMode, setBatchMode] = useState<'until_all_done' | 'single_pass'>(
     'until_all_done',
   );
@@ -2172,6 +2174,10 @@ export default function SyncYsPage(): ReactElement {
               <GitForkIcon className='size-4' aria-hidden />
               数据校验与上下游通知
             </PendingButton>
+            <Button variant='outline' onClick={() => setJoinExportOpen(true)}>
+              <DownloadIcon className='size-4' aria-hidden />
+              组合关联导出
+            </Button>
             <Button variant='outline' onClick={reloadAll}>
               <RefreshCwIcon className='size-4' aria-hidden />
               刷新统计
@@ -4118,6 +4124,11 @@ export default function SyncYsPage(): ReactElement {
           </pre>
         </DialogContent>
       </Dialog>
+
+      <YsJoinExportDialog
+        open={joinExportOpen}
+        onClose={() => setJoinExportOpen(false)}
+      />
 
       <Outlet />
     </PageContainer>
