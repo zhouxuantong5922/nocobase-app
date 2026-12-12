@@ -12,6 +12,7 @@ const enUS = {
     syncTopology: 'ERP Engineering Topology',
     grossMargin: 'Gross Margin Analysis',
     mrpCenter: 'MRP Net Demand',
+    receivablesCenter: 'Receivables Copilot',
     analyticsCenter: 'Analytics Hub',
     cockpit: 'Executive Cockpit',
     engDrawings: 'Engineering Drawings (WIP)',

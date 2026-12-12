@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  BellRing,
   Bot,
   Calculator,
   Database,
@@ -101,6 +102,23 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
         breadcrumb: { title: 'navigation.mrpCenter' },
         presentation: { kind: 'child-page' },
         path: 'mrp',
+      },
+      {
+        auth: 'required',
+        authz: {
+          resource: { type: 'page', id: 'cockpit/view' },
+          action: 'access',
+        },
+        componentLoader: () => import('./pages/receivables/index.js'),
+        name: 'receivablesCenter',
+        navigation: {
+          title: 'navigation.receivablesCenter',
+          icon: BellRing,
+          order: 15,
+        },
+        breadcrumb: { title: 'navigation.receivablesCenter' },
+        presentation: { kind: 'child-page' },
+        path: 'receivables',
       },
       {
         auth: 'required',

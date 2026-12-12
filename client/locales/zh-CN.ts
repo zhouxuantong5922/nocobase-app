@@ -11,6 +11,7 @@ const zhCN: AppResource = {
     syncTopology: '业财工程拓扑',
     grossMargin: '全链路毛利率分析',
     mrpCenter: 'MRP 净需求模拟',
+    receivablesCenter: '智能催收推手',
     analyticsCenter: '数据分析中心',
     cockpit: '经营可视化驾驶舱',
     engDrawings: '工程图纸库 (NAS 7级·建设中)',

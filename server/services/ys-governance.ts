@@ -6,6 +6,7 @@ import type {
   RepositoryPolicy,
   RepositoryRecord,
 } from '@nocobase/db';
+import { scheduleReceivablesRefresh } from './cockpit-receivables.js';
 import { scheduleGrossMarginRefresh } from './gross-margin-analytics.js';
 import { scheduleMrpCacheRefresh } from './mrp-cache.js';
 import {
@@ -2815,6 +2816,7 @@ export async function syncYsCapabilityUnit(
         scheduleMrpCacheRefresh(database, unit.unitKey);
       }
       scheduleGrossMarginRefresh(database);
+      scheduleReceivablesRefresh(database);
     }
 
     return {

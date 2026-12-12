@@ -35,6 +35,8 @@ const DOMAIN_COLLECTIONS = [
   { name: 'syncYsOrgMembers', title: 'YS 组织员工与角色映射' },
   { name: 'syncYsAnomalies', title: 'YS 数据校验异常与上下游告警' },
   { name: 'fdeDevTasks', title: 'FDE 研发任务工单' },
+  { name: 'cockpitArLedgers', title: '驾驶舱应收催收台账' },
+  { name: 'cockpitArActions', title: '驾驶舱催收互动留痕' },
 ] as const;
 
 const AGENT_DEFAULT_ACTIONS = [
@@ -133,6 +135,46 @@ export default class DomainSetupProvider extends ServiceProvider<Application> {
               '下游影响【采购入库单 → 应付事务单】：将导致项目动态成本归集断链。',
             ownerRoleTitle: '采购与供应链专员',
             ownerName: '示例采购员',
+          },
+        }),
+      );
+      this.releases.push(
+        registry.register({
+          id: 'cockpit.ar.reminder',
+          contributor: 'my-app',
+          contributorLabel: '经营可视化驾驶舱 · 智能催收',
+          category: '应收回款督办',
+          categoryKey: 'cockpit-ar-reminder',
+          name: '临期与逾期应收款项催办提醒',
+          trigger: '自动催收推手扫描到名下存在未静默的临期或逾期应收款时触发',
+          recipients: '对应合同/应收单的销售负责人',
+          businessRule: '已标记争议挂账、处于承诺回款宽限期内或远期质保金自动跳过',
+          locales: ['zh-CN', 'en-US'],
+          languagePolicy: '按接收人界面语言渲染',
+          variables: [
+            { name: 'count', description: '待催收笔数' },
+            { name: 'highCount', description: '超30天高危笔数' },
+            { name: 'totalAmount', description: '待催收总金额' },
+            { name: 'sampleCustomer', description: '代表客户名称' },
+          ],
+          channels: { 'in-app': 'required' },
+          content({ locale, data }) {
+            const isEn = locale.toLowerCase().startsWith('en');
+            return isEn
+              ? {
+                  title: `[AR Reminder] ${data.count} receivables due (¥${data.totalAmount})`,
+                  body: `High risk (>=30d): ${data.highCount}. Top customer: ${data.sampleCustomer}. Open Cockpit to send reminders.`,
+                }
+              : {
+                  title: `【应收催办】您有 ${data.count} 笔待跟进回款（合计 ¥${data.totalAmount}）`,
+                  body: `其中逾期超 30 天高危 ${data.highCount} 笔（含 ${data.sampleCustomer} 等），请进入驾驶舱一键生成催款话术或填报预计回款日。`,
+                };
+          },
+          sample: {
+            count: '3',
+            highCount: '1',
+            totalAmount: '1,458,000.00',
+            sampleCustomer: '浙江海湾石化建设集团',
           },
         }),
       );
