@@ -8,7 +8,9 @@ import {
 } from '@nocobase/app-plugin-authorization';
 import type { Application } from '@nocobase/app-server/application';
 import {
+  ApiError,
   apiErrorResponses,
+  apiValidator,
   dataResponse,
   defineApiRoutes,
   describeRoute,
@@ -19,22 +21,70 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import {
   exportSupplierPriceAnalysisCsv,
+  exportSupplierPriceDrilldownCsv,
+  getPriceLineTrace,
   getSupplierPriceDrilldown,
   getSupplierPurchasePriceAnalysis,
   type PriceSourceUnit,
   type PriceValueMode,
 } from '../services/analytics-procurement.js';
+import {
+  getAnalyticsFieldCatalog,
+  resolveDataSourceUnit,
+  resolvePriceSourceUnit,
+} from '../services/analytics-procurement-fields.js';
 import { requireCollectionPolicy } from './helpers.js';
 
+const SourceUnitQuery = z
+  .enum([
+    'scm_purchase_order',
+    'scm_purchase_in',
+    'scm_pur_in',
+    'mfg_subcontract_order',
+  ])
+  .optional();
+
+const FiltersQuery = z.object({
+  sourceUnit: SourceUnitQuery,
+  priceMode: z.enum(['tax_included', 'tax_excluded']).optional(),
+  dateFrom: z.string().max(32).optional(),
+  dateTo: z.string().max(32).optional(),
+  search: z.string().max(200).optional(),
+  currency: z.string().max(32).optional(),
+  onlyHighVariance: z.string().max(8).optional(),
+});
+
+const ListQuery = FiltersQuery.extend({
+  sortBy: z.string().max(64).optional(),
+  sortDir: z.enum(['asc', 'desc']).optional(),
+  page: z.coerce.number().int().min(1).optional(),
+  pageSize: z.coerce.number().int().min(1).max(200).optional(),
+});
+
+const ExportQuery = FiltersQuery.extend({
+  fields: z.string().max(4000).optional(),
+});
+
+const DrilldownQuery = FiltersQuery.extend({
+  vendorCode: z.string().max(128).optional(),
+  materialCode: z.string().max(128).optional(),
+});
+
+const DrilldownExportQuery = DrilldownQuery.extend({
+  fields: z.string().max(4000).optional(),
+});
+
+const FieldsQuery = z.object({
+  sourceUnit: SourceUnitQuery,
+  scope: z.enum(['summary', 'drilldown']).optional(),
+});
+
+const TraceQuery = z.object({
+  recordId: z.string().min(1).max(160),
+});
+
 function parseSourceUnit(raw: string | undefined): PriceSourceUnit {
-  if (
-    raw === 'scm_purchase_order' ||
-    raw === 'scm_purchase_in' ||
-    raw === 'mfg_subcontract_order'
-  ) {
-    return raw;
-  }
-  return 'scm_purchase_order';
+  return resolvePriceSourceUnit(raw);
 }
 
 function parsePriceMode(raw: string | undefined): PriceValueMode {
@@ -55,13 +105,14 @@ export const analyticsApiRoutes: AppApiRouteContribution<Application> =
     router.get(
       '/analytics/supplier-prices',
       describeRoute({
-        summary: '供应商采购价格分析（按供应商×物料×币种聚合）',
+        summary: '供应商采购价格分析（按供应商×物料×原始币种聚合）',
         tags: ['Analytics'],
         responses: {
           '200': dataResponse(z.unknown(), '供应商采购价格分析结果'),
           ...apiErrorResponses,
         },
       }),
+      apiValidator('query', ListQuery),
       async (c) => {
         await requireCollectionPolicy(
           c,
@@ -70,7 +121,7 @@ export const analyticsApiRoutes: AppApiRouteContribution<Application> =
           'read',
           'analytics',
         );
-        const sortByRaw = c.req.query('sortBy');
+        const q = c.req.valid('query');
         const validSorts = [
           'taxIncludedAmount',
           'taxExcludedAmount',
@@ -82,22 +133,22 @@ export const analyticsApiRoutes: AppApiRouteContribution<Application> =
           'materialCode',
         ] as const;
         const sortBy = validSorts.includes(
-          sortByRaw as (typeof validSorts)[number],
+          q.sortBy as (typeof validSorts)[number],
         )
-          ? (sortByRaw as (typeof validSorts)[number])
+          ? (q.sortBy as (typeof validSorts)[number])
           : 'taxIncludedAmount';
         const data = await getSupplierPurchasePriceAnalysis(database, {
-          sourceUnit: parseSourceUnit(c.req.query('sourceUnit')),
-          priceMode: parsePriceMode(c.req.query('priceMode')),
-          dateFrom: c.req.query('dateFrom') || undefined,
-          dateTo: c.req.query('dateTo') || undefined,
-          search: c.req.query('search') || undefined,
-          currency: c.req.query('currency') || undefined,
-          onlyHighVariance: c.req.query('onlyHighVariance') === 'true',
+          sourceUnit: parseSourceUnit(q.sourceUnit),
+          priceMode: parsePriceMode(q.priceMode),
+          dateFrom: q.dateFrom || undefined,
+          dateTo: q.dateTo || undefined,
+          search: q.search || undefined,
+          currency: q.currency || undefined,
+          onlyHighVariance: q.onlyHighVariance === 'true',
           sortBy,
-          sortDir: c.req.query('sortDir') === 'asc' ? 'asc' : 'desc',
-          page: Number(c.req.query('page')) || 1,
-          pageSize: Number(c.req.query('pageSize')) || 50,
+          sortDir: q.sortDir === 'asc' ? 'asc' : 'desc',
+          page: q.page ?? 1,
+          pageSize: q.pageSize ?? 50,
         });
         return c.json({ data });
       },
@@ -106,13 +157,15 @@ export const analyticsApiRoutes: AppApiRouteContribution<Application> =
     router.get(
       '/analytics/supplier-prices/drilldown',
       describeRoute({
-        summary: '钻取供应商采购历史明细与同物料多供应商比价',
+        summary:
+          '钻取供应商采购历史明细与同物料多供应商比价（含原币/汇率溯源）',
         tags: ['Analytics'],
         responses: {
           '200': dataResponse(z.unknown(), '历史订单明细与同料比价'),
           ...apiErrorResponses,
         },
       }),
+      apiValidator('query', DrilldownQuery),
       async (c) => {
         await requireCollectionPolicy(
           c,
@@ -121,15 +174,77 @@ export const analyticsApiRoutes: AppApiRouteContribution<Application> =
           'read',
           'analytics',
         );
+        const q = c.req.valid('query');
         const data = await getSupplierPriceDrilldown(database, {
-          sourceUnit: parseSourceUnit(c.req.query('sourceUnit')),
-          priceMode: parsePriceMode(c.req.query('priceMode')),
-          vendorCode: c.req.query('vendorCode') || '',
-          materialCode: c.req.query('materialCode') || '',
-          currency: c.req.query('currency') || undefined,
-          dateFrom: c.req.query('dateFrom') || undefined,
-          dateTo: c.req.query('dateTo') || undefined,
+          sourceUnit: parseSourceUnit(q.sourceUnit),
+          priceMode: parsePriceMode(q.priceMode),
+          vendorCode: q.vendorCode || '',
+          materialCode: q.materialCode || '',
+          currency: q.currency || undefined,
+          dateFrom: q.dateFrom || undefined,
+          dateTo: q.dateTo || undefined,
         });
+        return c.json({ data });
+      },
+    );
+
+    router.get(
+      '/analytics/supplier-prices/fields',
+      describeRoute({
+        summary: '供应商采购价格分析可选字段目录与完整原始字段映射',
+        tags: ['Analytics'],
+        responses: {
+          '200': dataResponse(z.unknown(), '字段目录与完整映射'),
+          ...apiErrorResponses,
+        },
+      }),
+      apiValidator('query', FieldsQuery),
+      async (c) => {
+        await requireCollectionPolicy(
+          c,
+          authz,
+          'syncYsRecords',
+          'read',
+          'analytics',
+        );
+        const q = c.req.valid('query');
+        const scope = q.scope ?? 'summary';
+        const unit = resolveDataSourceUnit(parseSourceUnit(q.sourceUnit));
+        return c.json({
+          data: getAnalyticsFieldCatalog(scope, unit),
+        });
+      },
+    );
+
+    router.get(
+      '/analytics/supplier-prices/trace',
+      describeRoute({
+        summary: '按镜像记录主键溯源单行原始字段与折算字段对应关系',
+        tags: ['Analytics'],
+        responses: {
+          '200': dataResponse(z.unknown(), '单行字段级溯源映射'),
+          ...apiErrorResponses,
+        },
+      }),
+      apiValidator('query', TraceQuery),
+      async (c) => {
+        await requireCollectionPolicy(
+          c,
+          authz,
+          'syncYsRecords',
+          'read',
+          'analytics',
+        );
+        const q = c.req.valid('query');
+        const data = await getPriceLineTrace(database, q.recordId);
+        if (!data) {
+          throw new ApiError({
+            status: 'NOT_FOUND',
+            reason: 'ANALYTICS_RECORD_NOT_FOUND',
+            domain: 'analytics',
+            message: `Source record "${q.recordId}" was not found or is not a supported purchase source unit.`,
+          });
+        }
         return c.json({ data });
       },
     );
@@ -137,13 +252,14 @@ export const analyticsApiRoutes: AppApiRouteContribution<Application> =
     router.get(
       '/analytics/supplier-prices/export',
       describeRoute({
-        summary: '按当前筛选导出供应商采购价格分析全量 UTF-8 BOM CSV',
+        summary: '按当前筛选与所选字段导出供应商采购价格分析 UTF-8 BOM CSV',
         tags: ['Analytics'],
         responses: {
           '200': { description: 'UTF-8 BOM CSV 文件流' },
           ...apiErrorResponses,
         },
       }),
+      apiValidator('query', ExportQuery),
       async (c) => {
         await requireCollectionPolicy(
           c,
@@ -152,14 +268,16 @@ export const analyticsApiRoutes: AppApiRouteContribution<Application> =
           'read',
           'analytics',
         );
+        const q = c.req.valid('query');
         const result = await exportSupplierPriceAnalysisCsv(database, {
-          sourceUnit: parseSourceUnit(c.req.query('sourceUnit')),
-          priceMode: parsePriceMode(c.req.query('priceMode')),
-          dateFrom: c.req.query('dateFrom') || undefined,
-          dateTo: c.req.query('dateTo') || undefined,
-          search: c.req.query('search') || undefined,
-          currency: c.req.query('currency') || undefined,
-          onlyHighVariance: c.req.query('onlyHighVariance') === 'true',
+          sourceUnit: parseSourceUnit(q.sourceUnit),
+          priceMode: parsePriceMode(q.priceMode),
+          dateFrom: q.dateFrom || undefined,
+          dateTo: q.dateTo || undefined,
+          search: q.search || undefined,
+          currency: q.currency || undefined,
+          onlyHighVariance: q.onlyHighVariance === 'true',
+          fields: q.fields,
         });
         return new Response(result.csv, {
           status: 200,
@@ -167,6 +285,49 @@ export const analyticsApiRoutes: AppApiRouteContribution<Application> =
             'Content-Type': 'text/csv; charset=utf-8',
             'Content-Disposition': `attachment; filename="${result.filename}"`,
             'X-Export-Count': String(result.count),
+            'X-Export-Fields': result.fields.join(','),
+          },
+        });
+      },
+    );
+
+    router.get(
+      '/analytics/supplier-prices/drilldown/export',
+      describeRoute({
+        summary: '按所选字段导出钻取明细（原币/汇率/折算/溯源）UTF-8 BOM CSV',
+        tags: ['Analytics'],
+        responses: {
+          '200': { description: 'UTF-8 BOM CSV 文件流' },
+          ...apiErrorResponses,
+        },
+      }),
+      apiValidator('query', DrilldownExportQuery),
+      async (c) => {
+        await requireCollectionPolicy(
+          c,
+          authz,
+          'syncYsRecords',
+          'read',
+          'analytics',
+        );
+        const q = c.req.valid('query');
+        const result = await exportSupplierPriceDrilldownCsv(database, {
+          sourceUnit: parseSourceUnit(q.sourceUnit),
+          priceMode: parsePriceMode(q.priceMode),
+          vendorCode: q.vendorCode || '',
+          materialCode: q.materialCode || '',
+          currency: q.currency || undefined,
+          dateFrom: q.dateFrom || undefined,
+          dateTo: q.dateTo || undefined,
+          fields: q.fields,
+        });
+        return new Response(result.csv, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': `attachment; filename="${result.filename}"`,
+            'X-Export-Count': String(result.count),
+            'X-Export-Fields': result.fields.join(','),
           },
         });
       },
